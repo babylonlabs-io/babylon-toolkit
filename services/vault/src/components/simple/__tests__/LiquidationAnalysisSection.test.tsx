@@ -21,6 +21,7 @@ const useBtcPriceCandlesMock = vi.fn();
 
 vi.mock("@/applications/aave/hooks/useBtcPriceCandles", () => ({
   useBtcPriceCandles: () => useBtcPriceCandlesMock(),
+  TIMELINE_VISIBLE_CANDLES: 365,
 }));
 
 const CANDLES = Array.from({ length: 30 }, (_, i) => ({
@@ -193,11 +194,12 @@ describe("LiquidationAnalysisSection", () => {
       screen.getByText(COPY.liquidations.simulateDescription),
     ).toBeInTheDocument();
     expect(screen.getByTestId("liq-current-price-line")).toBeInTheDocument();
-    expect(screen.getAllByTestId("liq-candle")).toHaveLength(CANDLES.length);
+    // 30 daily candles from Tuesday 5 May touch five calendar weeks.
+    expect(screen.getAllByTestId("liq-candle")).toHaveLength(5);
   });
 
-  it("draws only the preview window when more candles are available", () => {
-    const longSeries = Array.from({ length: 90 }, (_, i) => ({
+  it("draws only the latest year of weekly bars when more history is available", () => {
+    const longSeries = Array.from({ length: 730 }, (_, i) => ({
       ...CANDLES[0],
       time: Date.UTC(2026, 0, 1) + i * 86_400_000,
     }));
@@ -209,7 +211,8 @@ describe("LiquidationAnalysisSection", () => {
 
     renderSection({ hasCollateral: true, hasLoans: true, cascade: CASCADE });
 
-    expect(screen.getAllByTestId("liq-candle")).toHaveLength(60);
+    // The latest 365 days touch 53 calendar weeks.
+    expect(screen.getAllByTestId("liq-candle")).toHaveLength(53);
   });
 
   it("labels the safe zone from the first trigger and the live price", () => {

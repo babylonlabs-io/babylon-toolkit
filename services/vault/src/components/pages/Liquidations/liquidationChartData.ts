@@ -372,6 +372,17 @@ export function formatCandleDate(timeMs: number): string {
 }
 
 /**
+ * Time-axis label for a weekly candle: the month only. The Overview card's
+ * one-year axis reads Sep / Nov / Jan / Mar in the design.
+ */
+export function formatCandleMonthName(timeMs: number): string {
+  return new Date(timeMs).toLocaleDateString("en-US", {
+    month: "short",
+    timeZone: "UTC",
+  });
+}
+
+/**
  * Time-axis label for a weekly candle: the month, and the year at the start of
  * one. Matches the borrow preview's locked one-year window, whose axis reads
  * Aug / Oct / 2025 / Feb — `formatCandleDate`'s day numbers say nothing at that
@@ -381,7 +392,7 @@ export function formatCandleMonth(timeMs: number): string {
   const date = new Date(timeMs);
   return date.getUTCMonth() === 0
     ? String(date.getUTCFullYear())
-    : date.toLocaleDateString("en-US", { month: "short", timeZone: "UTC" });
+    : formatCandleMonthName(timeMs);
 }
 
 /** The hovered candle's own date. Spelled out, because the axis label under it

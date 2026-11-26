@@ -25,7 +25,13 @@ const CANDLE_STALE_TIME_MS = 30 * 60 * 1000;
 /** Daily buckets, matching the date axis in the design. */
 const CANDLE_INTERVAL = "day_1" as const;
 
-/** Daily candles the Timeline shows at rest: one year of history. */
+/** Width of one `day_1` candle, the slot width of the Timeline's time grid. */
+export const CANDLE_INTERVAL_MS = 86_400_000;
+
+/**
+ * Daily slots the Timeline shows at rest: one year. The axis keeps this span
+ * even when the indexer holds less history; the missing days stay empty.
+ */
 export const TIMELINE_VISIBLE_CANDLES = 365;
 
 /**

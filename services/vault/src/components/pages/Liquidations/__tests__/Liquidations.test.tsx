@@ -70,6 +70,7 @@ const useBtcPriceCandlesMock = vi.fn();
 vi.mock("@/applications/aave/hooks/useBtcPriceCandles", () => ({
   useBtcPriceCandles: () => useBtcPriceCandlesMock(),
   TIMELINE_VISIBLE_CANDLES: 365,
+  CANDLE_INTERVAL_MS: 86_400_000,
 }));
 
 /** Whether the deposit dialog or the loan overlay is open over the page. */
