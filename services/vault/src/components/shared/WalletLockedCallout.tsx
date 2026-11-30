@@ -21,7 +21,7 @@
  */
 
 import { Callout, type CalloutAction, LockIcon } from "@babylonlabs-io/core-ui";
-import { useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 
 import { COPY } from "@/copy";
 import {
@@ -55,23 +55,27 @@ export function WalletLockedCallout({
   );
   const [outcome, setOutcome] = useState<WalletUnlockOutcome | null>(null);
 
-  const handleUnlock = async () => {
+  const handleUnlock = useCallback(async () => {
     setOutcome(null);
     setOutcome(await unlock());
-  };
+  }, [unlock]);
 
-  const actions: CalloutAction[] | undefined = showUnlockAction
-    ? [
-        {
-          label: isUnlocking
-            ? COPY.wallet.locked.unlocking
-            : COPY.wallet.locked.unlockButton,
-          emphasis: "primary",
-          disabled: isUnlocking,
-          onClick: () => void handleUnlock(),
-        },
-      ]
-    : undefined;
+  const actions = useMemo<CalloutAction[] | undefined>(
+    () =>
+      showUnlockAction
+        ? [
+            {
+              label: isUnlocking
+                ? COPY.wallet.locked.unlocking
+                : COPY.wallet.locked.unlockButton,
+              emphasis: "primary",
+              disabled: isUnlocking,
+              onClick: () => void handleUnlock(),
+            },
+          ]
+        : undefined,
+    [showUnlockAction, isUnlocking, handleUnlock],
+  );
 
   return (
     <Callout
