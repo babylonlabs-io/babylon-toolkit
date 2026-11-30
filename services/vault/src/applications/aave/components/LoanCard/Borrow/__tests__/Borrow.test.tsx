@@ -44,7 +44,20 @@ vi.mock("@babylonlabs-io/core-ui", () => ({
       {children}
     </button>
   ),
-  Callout: ({ children }: { children: ReactNode }) => <div>{children}</div>,
+  Callout: ({
+    children,
+    variant,
+    title,
+  }: {
+    children: ReactNode;
+    variant?: string;
+    title?: string;
+  }) => (
+    <div data-testid="status-callout" data-variant={variant}>
+      {title && <span data-testid="callout-title">{title}</span>}
+      {children}
+    </div>
+  ),
   Heading: ({ children }: { children: ReactNode }) => <h3>{children}</h3>,
   Loader: () => <span data-testid="button-spinner" />,
   SubSection: ({ children }: { children: ReactNode }) => <div>{children}</div>,
@@ -65,10 +78,12 @@ vi.mock("@/context/wallet", () => ({
 }));
 
 vi.mock("@/applications/aave/utils", () => ({
-  getHealthFactorStatusFromValue: () => "safe",
+  getHealthFactorStatusFromValue: (value: number) =>
+    mocks.getHealthFactorStatusFromValue(value),
 }));
 
 const mocks = vi.hoisted(() => ({
+  getHealthFactorStatusFromValue: vi.fn(),
   executeBorrow: vi.fn(),
   clearError: vi.fn(),
   useBorrowTransaction: vi.fn(),
@@ -115,7 +130,7 @@ vi.mock("../BorrowMetricsCard", () => ({
     return (
       <div data-testid="borrow-metrics-card">
         <button
-          aria-label={COPY.loans.borrow.safeMode}
+          aria-label={COPY.loans.borrow.safeModeToggle}
           aria-pressed={props.safeMode}
           disabled={props.safeModeDisabled}
           onClick={() => props.onSafeModeChange(!props.safeMode)}
@@ -153,7 +168,7 @@ function makeLoanContext(
     borrowLiquidationThresholdBps: 6000,
     selectedReserve: {
       reserveId: 2n,
-      reserve: { underlying: "0xUSDC", hub: "0xHub" },
+      reserve: { underlying: "0xUSDC", hub: "0xHub", assetId: 7 },
     } as unknown as LoanContextValue["selectedReserve"],
     tokenIdentity: {
       address: "0xUSDC" as Address,
@@ -181,6 +196,7 @@ function makeLoanContext(
 }
 
 beforeEach(() => {
+  mocks.getHealthFactorStatusFromValue.mockReturnValue("safe");
   mocks.isBorrowBlocked.mockReturnValue(false);
   mocks.hasReachedSafeModeLimit.mockReturnValue(false);
   mocks.useAaveReserveDrawHeadroom.mockReturnValue({ headroomByReserveId: {} });
@@ -257,6 +273,8 @@ describe("Borrow", () => {
         expect.objectContaining({
           borrowAmountRaw: 10_000_000_000n,
           tokenDecimals: 8,
+          hub: "0xHub",
+          assetId: 7,
           liquidationThresholdBps: 6000,
           safeMode: true,
           refetchSplitParams: refetchBorrowSplitParams,
@@ -282,7 +300,9 @@ describe("Borrow", () => {
       </LoanProvider>,
     );
 
-    const toggle = screen.getByRole("button", { name: "Safe mode" });
+    const toggle = screen.getByRole("button", {
+      name: COPY.loans.borrow.safeModeToggle,
+    });
     expect(toggle.getAttribute("aria-pressed")).toBe("true");
     expect(mocks.validateBorrowAction).toHaveBeenLastCalledWith(
       10,
@@ -327,6 +347,27 @@ describe("Borrow", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
+  it("shows the liquidation risk alert when Safe mode is on and switches to the Safe mode warning when turned off", () => {
+    mocks.getHealthFactorStatusFromValue.mockReturnValue("risky");
+
+    render(
+      <LoanProvider value={makeLoanContext()}>
+        <Borrow />
+      </LoanProvider>,
+    );
+
+    expect(screen.getByRole("alert").textContent).toBe(
+      COPY.loans.atRiskOfLiquidation,
+    );
+
+    fireEvent.click(
+      screen.getByRole("button", { name: COPY.loans.borrow.safeModeToggle }),
+    );
+    expect(screen.getByRole("alert").textContent).toBe(
+      COPY.loans.borrow.safeModeOffWarning,
+    );
+  });
+
   it("renders the Safe mode toggle in the metrics card below the amount slider and warning", () => {
     render(
       <LoanProvider value={makeLoanContext()}>
@@ -335,7 +376,9 @@ describe("Borrow", () => {
     );
 
     const slider = screen.getByTestId("amount-slider");
-    const toggle = screen.getByRole("button", { name: "Safe mode" });
+    const toggle = screen.getByRole("button", {
+      name: COPY.loans.borrow.safeModeToggle,
+    });
     expect(
       slider.compareDocumentPosition(toggle) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
@@ -370,7 +413,7 @@ describe("Borrow", () => {
 
     expect(
       screen
-        .getByRole("button", { name: "Safe mode" })
+        .getByRole("button", { name: COPY.loans.borrow.safeModeToggle })
         .hasAttribute("disabled"),
     ).toBe(true);
   });
@@ -393,7 +436,7 @@ describe("Borrow", () => {
 
     expect(
       screen
-        .getByRole("button", { name: "Safe mode" })
+        .getByRole("button", { name: COPY.loans.borrow.safeModeToggle })
         .hasAttribute("disabled"),
     ).toBe(true);
   });
@@ -430,7 +473,9 @@ describe("Borrow", () => {
       tokenDecimals: 6,
       tokenPriceUsd: 1,
     });
-    fireEvent.click(screen.getByRole("button", { name: "Safe mode" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: COPY.loans.borrow.safeModeToggle }),
+    );
     expect(mocks.hasReachedSafeModeLimit).toHaveBeenLastCalledWith(
       expect.objectContaining({ safeMode: false }),
     );
@@ -523,6 +568,10 @@ describe("Borrow", () => {
       screen.getByText(COPY.loans.borrow.safeModeLimitReached),
     ).toBeTruthy();
     expect(
+      screen.getByTestId("status-callout").getAttribute("data-variant"),
+    ).toBe("warning");
+    expect(screen.queryByTestId("callout-title")).toBeNull();
+    expect(
       screen.queryByText(
         "The maximum borrowable amount is 0 USDC on Core Hub. Enter a lower amount and try again.",
       ),
@@ -554,6 +603,12 @@ describe("Borrow", () => {
         "The maximum borrowable amount is 100 USDC on Core Hub. Enter a lower amount and try again.",
       ),
     ).toBeTruthy();
+    expect(
+      screen.getByTestId("status-callout").getAttribute("data-variant"),
+    ).toBe("error");
+    expect(screen.getByTestId("callout-title").textContent).toBe(
+      "Amount exceeds maximum",
+    );
     expect(
       screen.queryByText(COPY.loans.borrow.safeModeLimitReached),
     ).toBeNull();
@@ -608,6 +663,10 @@ describe("Borrow", () => {
     expect(
       screen.getByText(COPY.loans.borrow.safeModeLimitReached),
     ).toBeTruthy();
+    expect(
+      screen.getByTestId("status-callout").getAttribute("data-variant"),
+    ).toBe("warning");
+    expect(screen.queryByTestId("callout-title")).toBeNull();
   });
 
   it("hides the validation error while the borrow is processing", () => {

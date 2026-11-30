@@ -243,6 +243,42 @@ describe("validateBorrowAction", () => {
     });
   });
 
+  it("with Safe mode on, blocks a borrow that leaves HF below 1.05", () => {
+    const result = validateBorrowAction(
+      100,
+      1.04,
+      10000,
+      6,
+      "USDC",
+      "Core Hub",
+      false,
+      "collateral",
+      true,
+    );
+
+    expect(result).toEqual({
+      isDisabled: true,
+      buttonText: "Health factor too low",
+      errorMessage: HF_TOO_LOW_MESSAGE,
+    });
+  });
+
+  it("with Safe mode on, allows a borrow that leaves HF at exactly 1.05", () => {
+    const result = validateBorrowAction(
+      100,
+      1.05,
+      10000,
+      6,
+      "USDC",
+      "Core Hub",
+      false,
+      "collateral",
+      true,
+    );
+
+    expect(result.isDisabled).toBe(false);
+  });
+
   it("with Safe mode off, blocks a borrow that leaves HF below 1", () => {
     const result = validateBorrowAction(
       100,
@@ -485,6 +521,20 @@ describe("hasReachedSafeModeLimit", () => {
         tokenPriceUsd: 1,
       }),
     ).toBe(true);
+  });
+
+  it("is not reached when Safe mode off has less than a cent of room", () => {
+    expect(
+      hasReachedSafeModeLimit({
+        safeMode: true,
+        maxBorrowAmount: 0,
+        safeModeOffMaxBorrowAmount: 0.009,
+        liquidityCap: Infinity,
+        borrowLimitCap: Infinity,
+        tokenDecimals: 6,
+        tokenPriceUsd: 1,
+      }),
+    ).toBe(false);
   });
 
   it("is not reached while Safe mode has a few dollars of WBTC room", () => {

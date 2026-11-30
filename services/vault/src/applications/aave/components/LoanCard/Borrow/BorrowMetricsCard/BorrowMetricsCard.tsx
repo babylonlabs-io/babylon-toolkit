@@ -180,7 +180,7 @@ export function BorrowMetricsCard({
               : COPY.loans.borrow.safeModeOff}
           </span>
           <Toggle
-            aria-label={COPY.loans.borrow.safeMode}
+            aria-label={COPY.loans.borrow.safeModeToggle}
             value={safeMode}
             disabled={safeModeDisabled}
             onChange={onSafeModeChange}

@@ -209,6 +209,24 @@ describe("validateBorrowPreSign", () => {
     ).rejects.toThrow("Projected health factor (1.04) would be below 1.05");
   });
 
+  it("prints a projected health factor 1 wei below 1.05e18 as 1.04, not 1.05", async () => {
+    // $1,050 collateral at LT 75% against $750 borrow + 10^35 ray debt gives
+    // healthFactorWad = 1_049_999_999_999_999_999n, which rounds to exact 1.05
+    // in float64 before formatHealthFactor runs.
+    await expect(
+      validateBorrowPreSign({
+        ...BORROW_ASSET,
+        borrowAmountRaw: 750n,
+        liquidationThresholdBps: 7500,
+        refetchSplitParams: vi.fn().mockResolvedValue({ CF: 0.75 }),
+        refetchPosition: vi
+          .fn()
+          .mockResolvedValue(makePosition(1050n * USD_COLLATERAL, 10n ** 35n)),
+        chainMaxBorrowReserves: { status: "loaded", limit: null },
+      }),
+    ).rejects.toThrow("Projected health factor (1.04) would be below 1.05");
+  });
+
   it("uses the FRESH oracle price, not a cached UI value", async () => {
     // The UI may have cached BTC at $80,000, but the oracle now returns
     // $100,000. With $80,000 collateral at CF=0.75 and a 1.0-unit borrow,

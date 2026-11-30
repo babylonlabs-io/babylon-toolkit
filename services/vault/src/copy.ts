@@ -2495,10 +2495,12 @@ export const COPY = {
     // not a bug. Repay is gated by a pause on either scope.
     repayingUnavailable:
       "Repaying is temporarily unavailable while the protocol is paused. It will resume once the pause is lifted.",
-    // Borrow tab — action-button labels (also used as the status-callout title).
+    // Borrow tab — heading, action-button labels (validation labels are also
+    // used as the status-callout title), and Safe mode copy.
     borrow: {
       action: "Borrow",
       safeMode: "Safe mode",
+      safeModeToggle: "Toggle Safe mode",
       safeModeOn: "On",
       safeModeOff: "Off",
       safeModeTooltip: (minHealthFactor: number) =>

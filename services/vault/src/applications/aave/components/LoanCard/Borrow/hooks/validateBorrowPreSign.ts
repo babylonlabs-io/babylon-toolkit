@@ -25,6 +25,7 @@ import {
 } from "../../../../utils/borrowReserveLimit";
 
 const WAD = 10n ** 18n;
+const WAD_PER_HUNDREDTH = WAD / 100n;
 const RAY = 10n ** 27n;
 const MIN_SAFE_HEALTH_FACTOR_WAD = BigInt(
   MIN_HEALTH_FACTOR_FOR_BORROW * Number(WAD),
@@ -141,9 +142,13 @@ export async function validateBorrowPreSign({
     (BigInt(BPS_SCALE) * (totalDebtValueRay + addedDebtValueRay));
 
   if (safeMode && healthFactorWad < MIN_SAFE_HEALTH_FACTOR_WAD) {
+    // Floor to hundredths in bigint before Number() so values within 64 wei
+    // of 1.05e18 cannot round up to "1.05" in float64.
+    const flooredHealthFactor =
+      Number(healthFactorWad / WAD_PER_HUNDREDTH) / 100;
     throw new Error(
       COPY.loans.borrowHealthFactorChangedError(
-        formatHealthFactor(Number(healthFactorWad) / Number(WAD)),
+        formatHealthFactor(flooredHealthFactor),
         MIN_HEALTH_FACTOR_FOR_BORROW,
       ),
     );

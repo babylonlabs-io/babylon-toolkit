@@ -16,7 +16,12 @@ import { CORE_HUB } from "@/test/deploymentAddresses";
 
 // Component tests mock core-ui (its dist isn't built in the test run).
 vi.mock("@babylonlabs-io/core-ui", () => ({
-  Hint: ({ tooltip }: { tooltip?: ReactNode }) => <span>{tooltip}</span>,
+  Hint: ({ title, tooltip }: { title?: ReactNode; tooltip?: ReactNode }) => (
+    <span>
+      {typeof title === "string" && <button type="button" aria-label={title} />}
+      {tooltip}
+    </span>
+  ),
   SubSection: ({ children }: { children: ReactNode }) => <div>{children}</div>,
   Toggle: ({
     "aria-label": label,
@@ -190,6 +195,9 @@ describe("BorrowMetricsCard Safe mode row", () => {
     expect(screen.getByText(COPY.loans.borrow.safeModeOn)).toBeInTheDocument();
     expect(
       screen.getByRole("button", { name: COPY.loans.borrow.safeMode }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: COPY.loans.borrow.safeModeToggle }),
     ).toHaveAttribute("aria-pressed", "true");
   });
 
@@ -205,7 +213,7 @@ describe("BorrowMetricsCard Safe mode row", () => {
 
     expect(screen.getByText(COPY.loans.borrow.safeModeOff)).toBeInTheDocument();
     const toggle = screen.getByRole("button", {
-      name: COPY.loans.borrow.safeMode,
+      name: COPY.loans.borrow.safeModeToggle,
     });
     expect(toggle).toHaveAttribute("aria-pressed", "false");
     fireEvent.click(toggle);
@@ -220,7 +228,7 @@ describe("BorrowMetricsCard Safe mode row", () => {
       />,
     );
     expect(
-      screen.getByRole("button", { name: COPY.loans.borrow.safeMode }),
+      screen.getByRole("button", { name: COPY.loans.borrow.safeModeToggle }),
     ).toBeDisabled();
   });
 });
