@@ -55,6 +55,7 @@ const TERMINAL_CONNECT_ERROR_TITLES: ReadonlyMap<string, (walletName: string) =>
   [ERROR_CODES.DEVICE_LOCKED, () => "Signing Device Locked"],
   [ERROR_CODES.DEVICE_BUSY, () => "Signing Device Busy"],
   [ERROR_CODES.UNSUPPORTED_NETWORK, () => "Wrong Network"],
+  [ERROR_CODES.APPROVAL_PENDING, () => "Wallet Request Pending"],
 ]);
 
 export interface BTCAddressValidation {
@@ -293,8 +294,9 @@ export function useWalletConnectors({ persistent, accountStorage, onError, btcVa
         onError?.(error);
 
         // Terminal errors (wallet too old, wrong app, locked or busy device,
-        // wallet on another network that it could not be switched off) need an
-        // in-dialog message so the user can act on them. Anything else
+        // wallet on another network that it could not be switched off, wallet
+        // with another request already open) need an in-dialog message so the
+        // user can act on them. Anything else
         // falls through to the existing "bounce back to chains" behaviour
         // — host apps' `onError` callbacks still get the raw error.
         // Guard on `displayError` directly so we still fall through to

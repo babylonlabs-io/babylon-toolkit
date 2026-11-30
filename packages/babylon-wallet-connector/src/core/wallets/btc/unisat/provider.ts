@@ -47,6 +47,27 @@ const UNISAT_PROMPT_TIMEOUT_MS = 60_000;
 // https://github.com/unisat-wallet/wallet/blob/extension/v1.7.19/packages/wallet-background/src/controllers/wallet.ts#L1134-L1145
 const UNISAT_UNSUPPORTED_ACCOUNT_MESSAGE = "Current keyring does not support deriveContextHash";
 
+// UniSat runs one approval at a time. A request that needs an approval while
+// another one it cannot join is open (for example a sign window the wallet
+// locked behind) focuses that window and is rejected with this exact message.
+// The open approval is left in place.
+// https://github.com/unisat-wallet/wallet/blob/extension/v1.7.19/packages/approval-service/src/approval-service.ts (`requestApproval`)
+const UNISAT_APPROVAL_PENDING_MESSAGE = "Another approval request is already pending";
+
+// UniSat rejects an approval the user closes or cancels with this code (its
+// `UserCancel`, EIP-1193 userRejectedRequest). Closing the window says "User
+// rejected the request." (`handleWindowRemoved` → `rejectApproval` in the
+// approval service above); a cancel says "User Cancel" (seen in the 1.8.5
+// build), which does not contain "rejected".
+const UNISAT_USER_REJECTED_CODE = 4001;
+
+// UniSat's page provider rejects with a plain `{ code, message }` object, not
+// an Error, so every prompt in connectWallet() reads the fields this way.
+const isUnisatApprovalPending = (error: unknown): boolean =>
+  (error as { message?: unknown })?.message === UNISAT_APPROVAL_PENDING_MESSAGE;
+const hasUnisatUserRejectedCode = (error: unknown): boolean =>
+  (error as { code?: unknown })?.code === UNISAT_USER_REJECTED_CODE;
+
 export const WALLET_PROVIDER_NAME = "Unisat";
 
 // Unisat derivation path for BTC Signet
@@ -86,27 +107,43 @@ export class UnisatProvider implements IBTCProvider {
       wallet: WALLET_PROVIDER_NAME,
     });
 
-  connectWallet = async (onProgress?: ProgressReporter): Promise<void> => {
-    onProgress?.("Connecting Unisat", "Approve the connection request in your Unisat extension");
+  // Builds the rejection used when UniSat refuses a prompt because another
+  // approval it cannot join is already open. That approval is left in place.
+  private approvalPendingError = (): WalletError =>
+    new WalletError({
+      code: ERROR_CODES.APPROVAL_PENDING,
+      message:
+        "Unisat Wallet already has another request open. Finish or close it in the Unisat window, then try again.",
+      wallet: WALLET_PROVIDER_NAME,
+    });
+
+  // Asks UniSat for its accounts, mapping each refusal to a typed WalletError.
+  private requestUnisatAccounts = async (): Promise<void> => {
     try {
       await withTimeout(this.provider.requestAccounts(), UNISAT_PROMPT_TIMEOUT_MS, () =>
         this.timeoutError("requesting accounts"),
       );
     } catch (error) {
-      if ((error as Error)?.message?.includes("rejected")) {
+      if (isUnisatApprovalPending(error)) throw this.approvalPendingError();
+      const message = (error as Error)?.message;
+      if (hasUnisatUserRejectedCode(error) || message?.includes("rejected")) {
         throw new WalletError({
           code: ERROR_CODES.CONNECTION_REJECTED,
           message: "Connection to Unisat Wallet was rejected",
           wallet: WALLET_PROVIDER_NAME,
         });
-      } else {
-        throw new WalletError({
-          code: ERROR_CODES.CONNECTION_FAILED,
-          message: (error as Error)?.message || "Failed to request accounts from Unisat Wallet",
-          wallet: WALLET_PROVIDER_NAME,
-        });
       }
+      throw new WalletError({
+        code: ERROR_CODES.CONNECTION_FAILED,
+        message: message || "Failed to request accounts from Unisat Wallet",
+        wallet: WALLET_PROVIDER_NAME,
+      });
     }
+  };
+
+  connectWallet = async (onProgress?: ProgressReporter): Promise<void> => {
+    onProgress?.("Connecting Unisat", "Approve the connection request in your Unisat extension");
+    await this.requestUnisatAccounts();
 
     // Run after requestAccounts so origin permission is already granted —
     // getVersion() then resolves synchronously off PlatformEnv.VERSION with
@@ -127,9 +164,7 @@ export class UnisatProvider implements IBTCProvider {
       "Finalizing connection",
       didSwitchChain ? "Approve the connection request in your Unisat extension" : undefined,
     );
-    await withTimeout(this.provider.requestAccounts(), UNISAT_PROMPT_TIMEOUT_MS, () =>
-      this.timeoutError("requesting accounts"),
-    );
+    await this.requestUnisatAccounts();
     this.trackIdentityChanges();
     const identityVersion = this.identityVersion;
     const { address, publicKeyHex } = await this.readLiveIdentity();
@@ -254,8 +289,9 @@ export class UnisatProvider implements IBTCProvider {
       );
     } catch (error) {
       if (error instanceof WalletError) throw error;
+      if (isUnisatApprovalPending(error)) throw this.approvalPendingError();
       const errorMessage = (error as Error)?.message || "";
-      if (isUserRejectionMessage(errorMessage)) {
+      if (hasUnisatUserRejectedCode(error) || isUserRejectionMessage(errorMessage)) {
         throw new WalletError({
           code: ERROR_CODES.CONNECTION_REJECTED,
           message: `Switching Unisat Wallet to ${targetLabel} was rejected`,
