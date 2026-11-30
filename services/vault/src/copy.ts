@@ -2851,7 +2851,7 @@ export const COPY = {
     simulateDescription:
       "Simulate BTC price movement and see how your position responds to liquidation risk.",
     simulationAssumption:
-      "Upcoming events assume BTC falls gradually and each one executes at its Liq Price. A sudden drop is priced lower and can seize more BTCVaults.",
+      "Upcoming events assume BTC falls gradually. The Liq Price shows when each event can start. Partial events use an estimate slightly below that price. A sudden drop can seize more BTCVaults at the live price.",
     exploreAction: "Explore",
     // The callout filling the price band above the first liquidation trigger.
     safeZone: {
@@ -2919,7 +2919,7 @@ export const COPY = {
       collateralLiquidated: "BTCVault",
       estimatedAtPrice: "Estimated at BTC price",
       estimatedAtPriceTooltip:
-        "BTC is already below this event's Liq Price, so these estimates use the live price. If no BTCVault is left and debt remains, the rest is written off.",
+        "The amounts below use this BTC price. For an upcoming partial event, this can be below the Liq Price. If the last BTCVault is seized, any unpaid debt is written off.",
       debtRepaid: "Debt Repaid",
       liquidatorProfit: "Liquidator profit",
       fairnessDebtRepaid: "Fairness Debt Repaid",

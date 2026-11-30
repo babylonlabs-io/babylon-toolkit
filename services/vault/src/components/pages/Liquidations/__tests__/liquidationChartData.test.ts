@@ -441,10 +441,11 @@ describe("buildLiquidationChartData", () => {
     expect(cards[0].executionPriceLabel).toBeNull();
   });
 
-  it("prices each event's aftermath at its own trigger, not the simulated price", () => {
+  it("prices each event's aftermath at its estimate price, not the simulated price", () => {
     const result = makeResult([
       makeGroup(1, {
         liquidationPrice: 77_682,
+        valuationPrice: 76_905,
         btcRemainingAfter: 0.5,
         debtRemainingAfter: 10_000,
       }),
@@ -456,10 +457,8 @@ describe("buildLiquidationChartData", () => {
       collateralFactor: CF,
     });
 
-    // 0.5 BTC x $77,682 x 0.75 / $10,000 — independent of the $50k simulation.
-    expect(cards[0].hfAfterLabel).toBe(
-      ((0.5 * 77_682 * CF) / 10_000).toFixed(3),
-    );
+    // 0.5 BTC x $76,905 x 0.75 / $10,000 — independent of the $50k simulation.
+    expect(cards[0].hfAfterLabel).toBe("2.884");
   });
 
   it("drops non-finite prices from the axis instead of crashing the scale", () => {
@@ -576,10 +575,11 @@ describe("buildLiquidationChartData", () => {
     ]);
   });
 
-  it("derives post-liquidation HF from remaining collateral × the event's own trigger price × CF ÷ debt", () => {
+  it("derives post-liquidation HF from remaining collateral × the event's estimate price × CF ÷ debt", () => {
     const result = makeResult([
       makeGroup(1, {
         liquidationPrice: 88400,
+        valuationPrice: 87516,
         btcRemainingAfter: 0.5,
         debtRemainingAfter: 15106,
       }),
@@ -593,10 +593,10 @@ describe("buildLiquidationChartData", () => {
       collateralFactor: CF,
     });
 
-    // The liquidation executes at the trigger ($88,400), so the aftermath is
-    // priced there, not at the ambient/simulated price:
-    // 0.5 * 88400 * 0.75 / 15106 = 2.194...
-    expect(cards[0].hfAfterLabel).toBe("2.194");
+    // The aftermath is priced at the event's estimate price ($87,516), not at
+    // the ambient/simulated price:
+    // 0.5 * 87516 * 0.75 / 15106 = 2.172...
+    expect(cards[0].hfAfterLabel).toBe("2.173");
   });
 
   it("shows ∞ HF when no debt remains", () => {
@@ -678,12 +678,13 @@ describe("buildLiquidationChartData", () => {
     expect(cards.map((c) => c.key)).toEqual(bands.map((b) => b.key));
   });
 
-  it("renders a partial group's positive fairness payment, priced at the event's own trigger", () => {
+  it("renders a partial group's positive fairness payment, priced at the event's estimate price", () => {
     const result = makeResult([
       makeGroup(1, {
         isFullLiquidation: false,
         fairnessPaymentUsd: 81,
         liquidationPrice: 40500,
+        valuationPrice: 40000,
         debtRemainingAfter: 0,
       }),
     ]);
@@ -697,8 +698,8 @@ describe("buildLiquidationChartData", () => {
 
     expect(cards[0].fairness.label).toBe("Fairness Payment (wBTC)");
     expect(cards[0].fairness.value).toContain("$81");
-    // Converted at the event's trigger price: 81 / 40500 = 0.002 BTC.
-    expect(cards[0].fairness.value).toContain("0.002");
+    // Converted at the event's estimate price: 81 / 40000 = 0.002025 BTC.
+    expect(cards[0].fairness.value).toContain(formatBtcAmount(0.002025));
   });
 
   // Each fairness variant carries its own tooltip: the payment variant
