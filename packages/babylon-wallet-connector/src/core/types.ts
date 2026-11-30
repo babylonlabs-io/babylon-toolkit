@@ -445,6 +445,17 @@ export interface IBTCProvider extends IProvider {
    * empty-array read is not a lock signal there. Optional — callers MUST
    * feature-detect (`typeof provider.getAccounts === "function"`) and treat a
    * missing method as "lock cannot be probed", never as locked.
+   *
+   * A provider that implements this lets the app show an unlock action while
+   * another wallet request is still waiting, and that action calls
+   * `connectWallet()`. So such a provider's `connectWallet()` MUST be safe to
+   * call while a request is pending: it joins or focuses the pending request,
+   * never opens a second one and never cancels it. When it cannot join, it
+   * rejects with `ERROR_CODES.APPROVAL_PENDING`. UniSat is the reference:
+   * requests waiting on its unlock share one unlock approval, and a request
+   * that needs an approval while another one it cannot join is open focuses
+   * that window and is refused with "Another approval request is already
+   * pending".
    * @returns A promise that resolves to the active account addresses.
    */
   getAccounts?(): Promise<string[]>;
