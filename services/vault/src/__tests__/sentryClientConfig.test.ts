@@ -49,6 +49,26 @@ describe("Sentry beforeSend", () => {
     });
   });
 
+  it("splits an uncoded error by its cause chain", () => {
+    const event = beforeSend(
+      { type: undefined, tags: { revealCauses: "HttpRequestError" } },
+      { originalException: new Error("HTTP request failed.") },
+    );
+
+    expect(event).toMatchObject({
+      fingerprint: ["{{ default }}", "HttpRequestError"],
+    });
+  });
+
+  it("keeps the fingerprint of an event with no code and no reveal tags", () => {
+    const event = beforeSend(
+      { type: undefined, tags: {}, fingerprint: ["custom"] },
+      { originalException: new Error("boom") },
+    );
+
+    expect(event).toMatchObject({ fingerprint: ["custom"] });
+  });
+
   it("keeps the code-only fingerprint for an event without a reveal phase", () => {
     const event = beforeSend(
       { type: undefined, tags: {} },

@@ -178,13 +178,16 @@ Sentry.init({
     };
 
     const exception = hint?.originalException as { code?: string };
+    const revealTags = [
+      event.tags?.revealPhase,
+      event.tags?.revealCauses,
+    ].filter((tag): tag is string => typeof tag === "string");
 
-    if (exception?.code) {
-      const revealTags = [event.tags?.revealPhase, event.tags?.revealCauses];
+    if (exception?.code || revealTags.length > 0) {
       event.fingerprint = [
         "{{ default }}",
-        exception.code,
-        ...revealTags.filter((tag): tag is string => typeof tag === "string"),
+        ...(exception?.code ? [exception.code] : []),
+        ...revealTags,
       ];
     }
 

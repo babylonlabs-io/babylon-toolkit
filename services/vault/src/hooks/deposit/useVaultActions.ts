@@ -1277,7 +1277,7 @@ export function useVaultActions(): UseVaultActionsReturn {
           )
         : null;
       const requestDump =
-        /(?:Request Arguments|Raw Call Arguments|Contract Call|Request body):/;
+        /(?:Request Arguments|Raw Call Arguments|Estimate Gas Arguments|Contract Call|Request body):/;
       if (isVaultRecordEmptyError(err)) {
         // Normalize the empty-record error so we don't leak the raw vault id
         // into the UI, and don't claim the vault is gone when a lagging RPC
@@ -1293,7 +1293,7 @@ export function useVaultActions(): UseVaultActionsReturn {
         errorMessage =
           `${summary} ${details}`
             .replace(revealHex, COPY.deposit.errors.redactedHex)
-            .trim() || COPY.deposit.errors.genericBody;
+            .trim() || fallbackMessage;
       }
       if (
         !expectedInterruption &&
@@ -1312,36 +1312,24 @@ export function useVaultActions(): UseVaultActionsReturn {
         if (safeError && err instanceof Error) {
           safeError.name = err.name;
           if (typeof err.stack === "string" && revealHex) {
-            let rawStack = err.stack;
-            if (err.message) {
-              for (const prefix of [
-                `${err.name}: ${err.message}`,
-                `${err.constructor.name}: ${err.message}`,
-                `Error: ${err.message}`,
-                err.message,
-              ]) {
-                if (rawStack.startsWith(prefix)) {
-                  rawStack = rawStack.slice(prefix.length);
-                  break;
-                }
-              }
-            }
+            const header = `${err.name}: ${err.message}`;
+            const rawStack = err.stack.startsWith(header)
+              ? err.stack.slice(header.length)
+              : err.stack;
             const stackFrameLine =
-              /^(?:\s+at\s+.*(?::\d+|\((?:native|<anonymous>|unknown)\)|\[native code\])|[^:\n]*@(?:[a-z][a-z0-9+.-]*:\/.*:\d+|\/.*:\d+|\[native code\]|<anonymous>))/i;
+              /^(?:\s+at\s+.*(?::\d+|\((?:native|<anonymous>|unknown)\)|\[native code\])|[^:\n]*@(?:[a-z][a-z0-9+.-]*:\/.*:\d+|\/.*:\d+|\[native code\]|<anonymous>))/;
             const frames = rawStack
               .split("\n")
               .filter((line) => stackFrameLine.test(line))
               .map((line) =>
-                line
-                  .split(requestDump, 1)[0]
-                  .replace(revealHex, COPY.deposit.errors.redactedHex),
+                line.replace(revealHex, COPY.deposit.errors.redactedHex),
               );
             if (frames.length > 0) {
               safeError.stack = `${safeError.name}: ${errorMessage}\n${frames.join("\n")}`;
             }
           }
           // safeError has no cause, so the names in its cause chain are what
-          // keep distinct failures with the same code apart in Sentry.
+          // keep distinct failures apart in Sentry.
           const causeNames: string[] = [];
           chainMatchesFrame(err.cause, (frame) => {
             if (frame instanceof Error) causeNames.push(frame.name);
