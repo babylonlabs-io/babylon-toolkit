@@ -1,10 +1,4 @@
-import {
-  Button,
-  Callout,
-  Heading,
-  Loader,
-  LockIcon,
-} from "@babylonlabs-io/core-ui";
+import { Button, Callout, Heading, Loader } from "@babylonlabs-io/core-ui";
 import { estimateReclaimFeeSats } from "@babylonlabs-io/ts-sdk/tbv/core/primitives";
 import {
   RECLAIM_MAX_FEE_FRACTION_DENOMINATOR,
@@ -15,6 +9,7 @@ import {
 import { useEffect, useState } from "react";
 
 import { ReviewDetailRow } from "@/components/shared/DetailRow";
+import { WalletLockedCallout } from "@/components/shared/WalletLockedCallout";
 import { DeviceAppWaitDetail } from "@/components/simple/DepositProgressView/DeviceAppWaitDetail";
 import { FALLBACK_FEE_RATE_SATS_VB } from "@/constants";
 import { useBTCWallet } from "@/context/wallet";
@@ -63,7 +58,8 @@ export function ReclaimReviewContent({
   const btcPriceUSD = usePrice("BTC");
   const symbol = getBtcSymbol();
   // Signing a BTC transaction, so a silently locked wallet must block confirm.
-  // This full-screen modal covers the navbar's unlock affordance.
+  // This full-screen modal covers the navbar's unlock affordance, so the lock
+  // notice here carries its own unlock action.
   const { locked: walletLocked } = useBTCWallet();
 
   const [feeRate, setFeeRate] = useState<number | null>(null);
@@ -257,16 +253,7 @@ export function ReclaimReviewContent({
             }
           />
 
-          {walletLocked && (
-            <Callout
-              variant="accent"
-              role="alert"
-              icon={<LockIcon size={24} color="text-accent-contrast" />}
-              title={COPY.wallet.locked.title}
-            >
-              {COPY.wallet.locked.description}
-            </Callout>
-          )}
+          {walletLocked && <WalletLockedCallout />}
           {previewError && <Callout variant="error">{previewError}</Callout>}
           {!error && !isDust && usingFallback && (
             <Callout variant="warning">

@@ -12,13 +12,7 @@
  * banners (including a silent-lock notice), action button.
  */
 
-import {
-  Button,
-  Callout,
-  Loader,
-  LockIcon,
-  Text,
-} from "@babylonlabs-io/core-ui";
+import { Button, Callout, Loader, Text } from "@babylonlabs-io/core-ui";
 import {
   type ReactNode,
   useCallback,
@@ -30,6 +24,7 @@ import {
 } from "react";
 
 import { NotificationPermissionPrompt } from "@/components/shared/NotificationPermissionPrompt";
+import { WalletLockedCallout } from "@/components/shared/WalletLockedCallout";
 import { useBTCWallet } from "@/context/wallet";
 import { COPY } from "@/copy";
 import {
@@ -431,9 +426,10 @@ export function DepositProgressView(props: DepositProgressViewProps) {
   const secondaryExplanationId = useId();
 
   // Every flow that renders this view uses the BTC wallet, so a silent lock
-  // is surfaced here (as a Callout) whichever flow — deposit,
-  // resume/broadcast, payout signing, or continuation — mounted it, but only
-  // while the current step can prompt the wallet.
+  // is surfaced here (as a notice with its own unlock action) whichever flow
+  // — deposit, resume/broadcast, payout signing, or continuation — mounted
+  // it, but only while the current step can prompt the wallet. This unlock
+  // hook drives the pre-sign primary button; the notice has its own.
   const { locked: walletLocked } = useBTCWallet();
   const { unlock, isUnlocking } = useBtcWalletUnlock(
     "Wallet unlock from deposit progress",
@@ -793,14 +789,9 @@ export function DepositProgressView(props: DepositProgressViewProps) {
         // banners stay pinned above the CTA, always visible.
         <div className="flex flex-col gap-4">
           {showWalletLocked && (
-            <Callout
-              variant="accent"
-              role="alert"
-              icon={<LockIcon size={24} color="text-accent-contrast" />}
-              title={COPY.wallet.locked.title}
-            >
-              {COPY.wallet.locked.description}
-            </Callout>
+            // Before signing starts the primary button already unlocks, so
+            // the notice carries its own unlock action only once started.
+            <WalletLockedCallout showUnlockAction={started} />
           )}
 
           {error && (

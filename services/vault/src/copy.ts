@@ -2234,7 +2234,16 @@ export const COPY = {
     },
     locked: {
       title: "Bitcoin wallet is locked",
-      description: "Unlock your Bitcoin wallet in your extension to continue.",
+      description:
+        "Unlock your Bitcoin wallet to continue. If no wallet window appears, open the wallet from your browser's toolbar.",
+      // Notice body after an unlock attempt from the notice. None promises the
+      // deposit continues: an unlock into another account resets it.
+      pendingDescription:
+        "Your Bitcoin wallet already has a request open. Finish it in the wallet window, or open the wallet from your browser's toolbar.",
+      canceledDescription:
+        "Unlock was canceled. Unlock your Bitcoin wallet, then try again.",
+      failedDescription:
+        "Your Bitcoin wallet could not be unlocked from here. Open it from your browser's toolbar, unlock it, then try again.",
       unlockButton: "Unlock wallet",
       // Deposit-form CTA: names the action the unlock unblocks, unlike the
       // wallet-menu entry and progress-modal button, which are just "Unlock wallet".

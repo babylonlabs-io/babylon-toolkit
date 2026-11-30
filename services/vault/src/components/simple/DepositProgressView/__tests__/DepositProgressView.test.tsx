@@ -1,4 +1,10 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { COPY } from "@/copy";
@@ -38,10 +44,11 @@ vi.mock("@/context/wallet", () => ({
   useBTCWallet: () => mockBtcWalletState,
 }));
 
-// The pre-sign unlock CTA delegates to useBtcWalletUnlock; mock it so this
-// suite stays focused on DepositProgressView's rendering. `isUnlocking: false`
-// drives the steady "Unlock wallet" label; the hook's reconnect/logging
-// behavior is its own concern.
+// The pre-sign unlock CTA and the lock notice's own action both delegate to
+// useBtcWalletUnlock; mock it so this suite stays focused on
+// DepositProgressView's rendering. `isUnlocking: false` drives the steady
+// "Unlock wallet" label; the hook's reconnect/logging behavior is its own
+// concern.
 const mockUnlock = vi.hoisted(() => vi.fn());
 vi.mock("@/hooks/useBtcWalletUnlock", () => ({
   useBtcWalletUnlock: () => ({ unlock: mockUnlock, isUnlocking: false }),
@@ -1204,6 +1211,24 @@ describe("DepositProgressView", () => {
 
       expect(mockUnlock).toHaveBeenCalledTimes(1);
       expect(onSign).not.toHaveBeenCalled();
+    });
+
+    it("offers an Unlock wallet action on the lock notice once signing has started", () => {
+      mockBtcWalletState.locked = true;
+      render(
+        <DepositProgressView
+          {...baseProps}
+          isProcessing
+          currentStep={DepositFlowStep.SIGN_PAYOUTS}
+        />,
+      );
+
+      const notice = screen
+        .getByText("Bitcoin wallet is locked")
+        .closest('[role="alert"]') as HTMLElement;
+      expect(
+        within(notice).getByRole("button", { name: "Unlock wallet" }),
+      ).toBeEnabled();
     });
   });
 
