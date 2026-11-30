@@ -30,7 +30,6 @@ vi.mock("@babylonlabs-io/wallet-connector/btc-eth", () => ({
     connected: wallet.state.confirmed,
     open: wallet.state.open,
   }),
-  isUserRejectionMessage: () => false,
 }));
 
 vi.mock("@/context/wallet", () => ({

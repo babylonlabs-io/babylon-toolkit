@@ -49,7 +49,6 @@ vi.mock("@babylonlabs-io/wallet-connector/btc-eth", () => ({
           },
         }
       : undefined,
-  isUserRejectionMessage: () => false,
 }));
 
 vi.mock("@/context/wallet", () => ({

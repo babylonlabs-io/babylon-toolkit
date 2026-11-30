@@ -157,7 +157,9 @@ that reaches a signature.
 - **Bitcoin and Ethereum addresses, public keys, amounts, UTXO sets, and raw transaction hex.** None
   of these is secret — they are public chain data — but their _association with one browser session_
   is a wallet fingerprint. `scrubString` and `redactData` in `services/vault/src/utils/telemetry.ts`
-  strip them from Sentry events and breadcrumbs by regex and by field name.
+  strip them from Sentry events and breadcrumbs by regex and by field name. Product analytics is the one
+  deliberate exception: it sends the Ethereum address and the vault id, as an accepted risk (see
+  _Product analytics (PostHog)_ below).
 
 ### Not confidential, but integrity-critical
 
@@ -430,12 +432,13 @@ Preserve that placement: a check performed earlier in the flow proves nothing ab
 actually ships. **Derive the secret only from the source that generated it; never infer it from UI or
 storage state.**
 
-Two redeems reveal the secret once the mempool API reports that the PegIn spent the HTLC. One is
-activate-and-redeem, the escape hatch for a vault the chain still reports Verified. The other is the
-expired-vault redeem. Both skip the activation deadline margin on the premise that a valid PegIn
-witness, which holds the secret, already exists. That premise is proven, not taken from the mempool
-API. The API's `outspend` answer can name the vault's public PegIn txid as the HTLC's spender for a
-healthy vault, which would hide normal activation and offer only the irreversible redeem. So
+Two redeems can reveal the secret without the activation deadline margin, once the mempool API
+reports that the PegIn spent the HTLC. One is activate-and-redeem (Withdraw), the escape hatch for a
+vault the chain still reports Verified. The other is the expired-vault redeem. Both skip the margin
+on the premise that a valid PegIn witness, which holds the secret, already exists. That premise is
+proven, not taken from the mempool API. The API's `outspend` answer can name the vault's public
+PegIn txid as the HTLC's spender for a healthy vault, which would hide normal activation and offer
+only the irreversible redeem. So
 `provePeginSpendsHtlc` (`services/vault/src/clients/btc/outspend.ts`) fetches the PegIn by the txid
 of the on-chain signed PegIn, and the Pre-PegIn by its registered txid. The SDK's
 `verifyPeginHashlockSpend` then checks the PegIn's witness the way Bitcoin would:
@@ -451,20 +454,87 @@ public: the registry serves them (`getPeginInputSignaturesForVault`), and the de
 signed PegIn. The secret is therefore the only ingredient of a valid witness that is not public.
 Until the secret is public, no API can pass the proof for a vault whose PegIn was never broadcast.
 
-The row offers activate-and-redeem only on that proof, and fails open to normal activation. Both
-confirms re-run it, fail closed, before the secret check and the Ethereum wallet prompt. The secret
-is derived from the BTC wallet, or on a Ledger, before the confirm runs, so a refused confirm still
-costs that derivation.
+The row shows the stuck state, with Withdraw as its action in place of Activate, only on that proof,
+and fails open to normal activation. Both confirms re-run it before the secret check and the
+Ethereum wallet prompt. The expired-vault redeem fails closed without it. Withdraw
+(`handleActivation` in `services/vault/src/hooks/deposit/useVaultActions.ts`) takes one of two
+branches on its answer. Proven: the margin is skipped. Any other answer, a proof that could not be
+read included: the redeem is held to the same activation deadline margin as a normal activation.
+The secret is derived from the BTC wallet, or on a Ledger, before the confirm runs, so a refused
+confirm still costs that derivation.
 
-No indexer value decides whether activate-and-redeem is offered, because the offer has a deadline and
-an indexer that hid it until then would close the exit for good. `useStuckVaults` lists the
+Withdraw is offered without the proof only after a failed activation. A row's Withdraw, offered on
+the proof, also takes the margin branch when the confirm's re-run of the proof returns unavailable or
+unproven; before, that confirm was refused. `classifyActivationFailure`
+(`services/vault/src/utils/errors/activationFailureKind.ts`) names the failures after which the
+failure screen may offer it beside Retry: a mined revert of the activation before the deadline; a
+pre-send refusal that decodes to a vault or Aave contract error, or the gas planner's would-redeem
+refusal; and a pause of the Aave scope alone. The contract-error rule is a deny list, applied to
+mined reverts and pre-send refusals alike: any decoded error offers Withdraw unless it is one the
+redeem's own path also raises (`TBV_Paused`, `BTCVaultNotFound`, `Unauthorized`,
+`InvalidBTCVaultStatus`, `InvalidHashlock`, `InvalidSecret`, `ActivationDeadlineExpired`, and the two
+uniqueness errors) or, before a send, `ActivationDelayNotElapsed`, which is a wait. A mined revert
+that cannot be decoded offers it. A wallet rejection, an unknown send outcome, a protocol pause and a
+passed deadline do not offer it. After a mined revert, a pre-send refusal or an Aave-scope pause the
+contract accepts the call: `activateVaultWithSecretAndRedeem` runs no application code, and it checks
+neither the application's status, its cap nor the activation delay, so the app applies no
+application-status check, activation floor or split-order check to Withdraw. A protocol pause still
+blocks it.
+
+The Aave-pause offer is reachable only when the pause is first seen after the depositor confirmed
+the activation step. `ActivateConfirmationModal` disables its confirm under a pause of either scope
+(`isActivationBlocked`), and `ActivationGate` renders the activation step, where the failure screen
+lives, only after that confirm. **Known gap:** under an Aave-scope pause already in place, a Verified
+BTCVault that is not proven stuck is offered no Withdraw; the depositor waits for the pause to lift
+or for the BTCVault to expire and refunds.
+
+This branch requires all of the following:
+
+- **The confirmation dialog.** The button opens the Withdraw dialog; it does not send. The dialog's
+  not-proven text says the deposit is canceled, that the vault provider must then claim the BTC and
+  pay it out minus its commission, that the peg-in fee is not refunded, and that the depositor gives
+  up the refund that depends on no one else unless a mined transaction has already made the secret
+  public. When the failure shown as the dialog opens is a mined activation revert, the text says
+  instead that the secret is already public, so that refund is no longer assured. Confirm is
+  disabled until the acknowledgement is ticked, and the dialog derives the secret itself after that
+  click.
+- **The margin at both check points.** The deadline is read from the registry (`createdAt`, the
+  live `pegInActivationTimeout`) and a head block: once on the first reads, and again on a fresh
+  head after the chain switch, as the last step before the write. With
+  `ACTIVATION_INCLUSION_MARGIN_BLOCKS` or fewer blocks left, or with either read failing, nothing is
+  submitted; the margin refusal is terminal, except when the PegIn proof was unavailable and the
+  deadline has not passed: that refusal is retryable, since a later read may prove the spend, which
+  needs no margin.
+- **The hashlock check before calldata.** As for every reveal, on both branches: the handler checks
+  `sha256(secret)` against the on-chain hashlock, and the SDK checks it again immediately before
+  assembling calldata.
+
+Only the proof skips the margin, removes Activate from a row or makes Withdraw a row's action. A
+failed activation changes nothing on the row. After a Withdraw lands, the app reads it as withdrawn
+from its own receipt, only when that receipt carries the registry's `VaultClaimableBy` log for the
+depositor's key (a replacement transaction, or a contract wallet whose inner call failed, can confirm
+without it; the dialog then reports an unknown outcome and writes no mark), and, once the vault is past Verified, from the indexer's `depositor_redeemed`
+reason; that value changes wording only and no action.
+
+The app sets the Withdraw transaction's gas limit (`activateVaultWithSecretAndRedeem` in
+`vaultActivationService.ts`): one `eth_estimateGas` of the exact call on the app's RPC, times 1.5,
+passed to the wallet. The pre-send simulation runs at that limit. An estimate that fails is a
+pre-send refusal and nothing is sent. The headroom is there because the node's estimate leaves
+almost none: a wallet that signs the bare estimate can mine an out-of-gas revert, with the secret in
+calldata, if the call costs one more cold storage read at inclusion than it did at the estimate.
+The activation gas planner is not used: it needs `eth_simulateV1` and refuses a call that redeems.
+
+No indexer value decides whether a stuck vault's activate-and-redeem is offered, because the offer
+has a deadline and an indexer that hid it until then would close the exit for good. `useStuckVaults`
+lists the
 depositor's vaults from the registry's `getDepositorVaultIds`, keeps those it reports Verified and
 inside their activation window, and takes the HTLC outpoint and the PegIn txid from the registry's
 record to probe Bitcoin and run the proof. A status read at the latest block, after the proof, must
 still say Verified. `applyStuckVaults` then builds the row from those values and the proven Pre-PegIn
 bytes, replacing an indexed row or standing in for one the indexer left out; only the row's sort
 timestamp comes from the indexer. Past the deadline the vault leaves this path. The two redeems'
-own checks run as before on the click.
+own checks run as before on the click. The Withdraw offered after a failed activation is not part
+of this guarantee: it is reached from the activation flow, which starts from an indexed row.
 
 Residual: the proof shows a valid PegIn, not that one was broadcast, nor that the HTLC is still
 unspent. Once the secret is public, for example in a reverted activation's calldata, anyone can
@@ -474,6 +544,31 @@ broadcast that PegIn and sweep the HTLC for real, so an independent source would
 If the depositor's refund already spent the HTLC, the PegIn can never be broadcast, but the BTC is
 already back with the depositor. Whether a swept vault that is still Verified should keep normal
 activation alongside the escape hatch is a separate product decision.
+
+Residual, for Withdraw without the proof:
+
+- **A mined Withdraw revert publishes the secret and leaves the vault Verified.** The simulation
+  and the margin are point-in-time. A protocol pause that lands after a passing simulation, or a
+  transaction mined after the deadline because the wallet prompt outlasted the margin, reverts with
+  the secret in calldata. The depositor must then land a retry before the deadline, or redeem the
+  expired vault inside its grace window if the PegIn is broadcast.
+- **The app does not remember that a secret is public.** After a mined revert, a Withdraw without
+  the proof is still refused inside the margin, although sending it would disclose nothing new. The
+  dialog's secret-public text depends on the failure shown as it opens: after a later attempt that
+  is refused before a send, after the dialog's own Withdraw is mined and reverts, or after a reload,
+  the dialog shows the not-proven text, whose refund sentence is conditional for that reason.
+- **Withdraw on a vault whose HTLC is unspent trades a refund that needs no one else for a payout
+  that needs the vault provider.** Before it, while the secret is still private, the depositor can
+  let the vault expire and refund the HTLC alone after its timelock. After it, the vault is
+  Redeemed, the secret is public, and the BTC returns only if the PegIn is broadcast and a claim
+  pays out, minus the provider's commission. The dialog says so; the app does not check that the
+  provider is reachable first.
+- **A vault that is Redeemed with its HTLC unspent has no action in the app.** If no vault provider
+  daemon broadcasts the PegIn, the HTLC stays refundable on Bitcoin after its timelock, but the app
+  offers the refund only for an Expired vault.
+- **The Ethereum RPC decides which pre-send refusals the depositor sees.** An RPC that answers the
+  activation's simulations with a contract revert makes Activate unusable and puts Withdraw beside
+  Retry. It cannot send the redeem: that still takes the dialog and the acknowledgement.
 
 ### Claimer artifacts — recovery material with structural validation only
 
@@ -590,7 +685,8 @@ status and requires an indexer-sourced one, and `computeDepositPollingResult.ts`
 network-derived state independent of local storage so every tab converges.
 
 The indexer's list also decides which vaults the app shows at all, so a recovery exit that must not
-be lost is read from chain state instead. Activate-and-redeem is, as described above. Neither the
+be lost is read from chain state instead. A stuck vault's activate-and-redeem is, as described
+above. Neither the
 vault list nor the position read holds the `/vaults` loader once a stuck vault is on the page or its
 Withdraw modal is open, so a read that fails or hangs cannot take either away; the page warns that it
 is incomplete instead. Three things still depend on the indexer. `AaveConfigContext.tsx` replaces
@@ -703,6 +799,20 @@ property is one convenience PR away from being lost. Introducing any HTML sink f
 security change requiring explicit argument, not a rendering detail.
 
 External links use `target="_blank"`; keep `rel="noopener"` on all of them.
+
+### Vault provider links
+
+A link `/?vp=<provider Ethereum address>` pins that provider to the top of the deposit picker and
+preselects it (`services/vault/src/utils/captureReferredVaultProvider.ts`). The address arrives in a
+URL anyone can craft, and is then kept in `localStorage` under `tbv-referred-vault-provider`
+(`services/vault/src/storage/referredVaultProviderStorage.ts`). **Treat both copies as untrusted
+input.** Only an address shape is accepted, and the address is used only to reorder and preselect
+among the providers the picker already lists, after the registry roster, the operator allowlist and
+the proxy's hide list are applied. It never adds a provider, and an unhealthy or metadata-rejected
+provider is neither pinned nor preselected. The chosen provider then passes `validateForm` and the
+on-chain participant-key check at submit, like a provider the depositor clicked. Nothing
+security-relevant reads the stored value. Keep it that way: a link must never select a provider
+outside the listed set, and never skip the depositor's own submit.
 
 ## 4) Browser runtime and delivery
 
@@ -819,8 +929,35 @@ The Sentry user id is a random UUID in `localStorage`, not a wallet address. Kee
 
 ### Product analytics (PostHog)
 
-`services/vault/src/infrastructure/analytics/` sends product events to PostHog so that marketing
-can attribute visits to a traffic source. It is a separate channel from Sentry.
+`services/vault/src/infrastructure/analytics/` sends product events to PostHog so that marketing can
+attribute deposits, borrows and withdrawals to a traffic source. It is a separate channel from
+Sentry, and unlike Sentry it **deliberately sends the connected Ethereum address**
+(`wallet_address`; for a borrow or a withdrawal, the account that sent it) and the full vault id
+(`vault_id`); this is not an oversight. It is an accepted risk, recorded in the vault model's
+_Accepted risks_.
+
+**What it links, through public chain data.** The address is a public key into the vault
+registry and the indexer, which return the depositor's vaults and, for each, the BTC public key,
+the exact deposit amount and the peg-in transaction. A vault id is a key to that one vault's
+records. So anyone with access to the PostHog project can tie a
+browsing session and its traffic source to the depositor's identity on **both** chains, not only
+on Ethereum, and to the country PostHog derives from the visitor's IP and keeps (see
+_Client IP_ below). The full vault id is kept, rather than Sentry's short id, because the revenue join
+with on-chain data needs it. It reaches those records even from an event that carries no
+`wallet_address`.
+
+**It also links visits to each other.** The visit and session ids are per page load, but
+`wallet_address` is the same on every visit: it joins a connected depositor's visits across
+reloads, browsers and devices, with each visit's traffic source. For a connected depositor the
+in-memory ids and _No person profiles_ below do not limit this: `$process_person_profile: false`
+only stops PostHog building a profile, not anyone grouping events by `wallet_address`. The
+`vault_id` on each deposit milestone and withdrawal links visits the same way: it is the same on
+every visit that sends an event for that vault, so it joins the visit that registered a deposit to
+later visits that broadcast, activated or withdrew it, on another device too, and also when the
+address was cleared and those events carry none. Visits with no confirmed Ethereum session carry no
+address, except on a borrow or withdrawal event, which names the account that sent the transaction;
+a visit with neither an address nor a vault event stays unlinked apart from the campaign values
+(see _Campaign values link visits_ below).
 
 What bounds it:
 
@@ -833,29 +970,50 @@ What bounds it:
 - **Allow-listed payload.** What is sent is defined by the code in
   `services/vault/src/infrastructure/analytics/` and by each call site of `trackEvent`, which passes
   the event's own properties. `analyticsEvents.ts` lists the events and their fields,
-  `trackEvent.ts` adds the network, visit and session ids (from `analyticsSession.ts`) and the
-  attribution fields (from `attribution.ts`: campaign parameters, the referrer's hostname and `via`)
-  to every event, and `routeTemplate.ts` turns the path into `$pathname`, a route template, never a
-  concrete path or query. The campaign values are the one part taken from the landing URL's query
-  (or the website's cookie): only the allow-listed keys. UTM values have addresses and long hex
-  scrubbed, then are truncated to 100 characters (by code point, so no surrogate pair is split). As in
-  MetaMask's Sentry scrubbing, an address with a `0x`, `bc1`, `tb1` or `bbn1` prefix (in any case)
-  or a long hex run is caught anywhere, even joined to other text, and so is any bare run of 40 or
-  more hex digits. These matches are taken from the original value and where two overlap the whole
-  span is replaced, so an address glued to hex is never sent minus the part a hex match took. A
-  `bc1`, `tb1` or `bbn1` match takes the whole run of letters and digits it starts, so an address
-  joined after another is caught with it. A legacy Bitcoin address (mainnet `1`/`3`, testnet
-  `m`/`n`/`2`, 25 to 35 characters) is caught when each end meets a non-alphanumeric character, the
-  edge of the value or one of the matches above, which also takes the hex digits it shares with the
-  address; one joined directly to any other letter or digit is sent. A campaign word shaped like a
-  legacy address is replaced; scrubbing too much is the accepted direction. No scrub pattern uses lookbehind, which Safari before 16.4 rejects:
-  the module runs at startup, so an unsupported pattern would stop the app.
-- **Campaign values link visits.** Every campaign value is sent on every event of the visit. A
-  value that is the same each time, reloading a URL that still carries it or a `bbn_src` cookie that
-  still holds it (30 days), repeats under a new visit id, so PostHog can join those visits to each
-  other. A UTM value is shared by everyone who followed the same link, so it links visits only as
-  far as the campaign is narrow. `gclid` and `twclid` are sent unchanged, because marketing needs
-  them to match a visit to an ad click; a click id is unique to one click, so it joins those visits
+  `trackEvent.ts` adds the wallet address (the event's own `wallet_address` when it carries one, as
+  borrow and withdrawal events do, otherwise the session's), network, visit and session ids (from
+  `analyticsSession.ts`) and the attribution fields (from `attribution.ts`: campaign parameters, the
+  referrer's hostname and `via`) to every event, `AnalyticsTracker.tsx` decides which confirmed
+  Ethereum address the session records for `wallet_address`, and `trackEvent.ts` puts a borrow or
+  withdrawal event's own account through the same check, so `wallet_address` is never a value that
+  is not an address (an event account that fails it is left out, not replaced by the session's),
+  `wallet_connected` is sent through `walletConnections.ts` when `VaultWalletConnectionProvider.tsx`
+  reports a Bitcoin connection (it decides whether one counts and whether it was restored) and when
+  `AnalyticsTracker.tsx` sees the Ethereum session confirmed, and `routeTemplate.ts` turns the path
+  into `$pathname`, a route template, never a concrete path or query. `wallet_connected` carries the
+  chain (`eth` or `btc`) and whether the app restored the session (`restored`); deposit events carry
+  a coarse amount band, the number of vaults in a deposit, a random batch id per deposit attempt and
+  the vault id; borrow events carry the reserve's symbol: the registry's symbol, or for a token the
+  registry does not list the indexer's label, unscrubbed except that a label starting with lowercase
+  `0x` and at least 42 characters long (the address the indexer returns for a token with no
+  `symbol()`) is replaced by the unknown-token placeholder, and cut to 32 characters (by code
+  point). No other address shape is caught: a `0X`, `bc1` or `bbn1` label, a bare hex run or a
+  legacy Bitcoin address is sent as it is, up to that cut. `withdraw_succeeded` carries the vault
+  id, once per vault withdrawn. Borrow and withdrawal events send, as `wallet_address`, the account
+  that sent the transaction rather than whichever wallet is connected when it is mined. The campaign
+  values are the one part taken from the landing URL's query (or the website's cookie): only the
+  allow-listed keys. UTM values have addresses and long hex scrubbed, then are truncated to 100
+  characters (by code point, so no surrogate pair is split). As in MetaMask's Sentry scrubbing, an
+  address with a `0x`, `bc1`, `tb1` or `bbn1` prefix (in any case) or a long hex run is caught
+  anywhere, even joined to other text, and so is any bare run of 40 or more hex digits. These
+  matches are taken from the original value and where two overlap the whole span is replaced, so an
+  address glued to hex is never sent minus the part a hex match took. A `bc1`, `tb1` or `bbn1` match
+  takes the whole run of letters and digits it starts, so an address joined after another is caught
+  with it. A legacy Bitcoin address (mainnet `1`/`3`, testnet `m`/`n`/`2`, 25 to 35 characters) is
+  caught when each end meets a non-alphanumeric character, the edge of the value or one of the
+  matches above, which also takes the hex digits it shares with the address; one joined directly to
+  any other letter or digit is sent. A campaign word shaped like a legacy address is replaced;
+  scrubbing too much is the accepted direction. No scrub pattern uses lookbehind, which Safari
+  before 16.4 rejects: the module runs at
+  startup, so an unsupported pattern would stop the app. The app does not itself send the BTC
+  address, transaction hashes, exact amounts or anything secret-bearing; as above, the address and
+  vault id lead to the first three on-chain.
+- **Campaign values link visits.** Every campaign value is sent on every event of the visit. A value
+  that is the same each time, reloading a URL that still carries it or a `bbn_src` cookie that still
+  holds it (30 days), repeats under a new visit id, so PostHog can join those visits to each other.
+  A UTM value is shared by everyone who followed the same link, so it links visits only as far as
+  the campaign is narrow. `gclid` and `twclid` are sent unchanged, because marketing needs them to
+  match a visit to an ad click; a click id is unique to one click, so it joins those visits
   to each other and to the ad platform's click record. This linkage is accepted; it is the reason
   the per-load visit id does not, on its own, keep visits apart. A click id is sent only when it
   is a plain token (letters, digits, `-` and `_`, at most 255 characters); anything else is
@@ -867,7 +1025,9 @@ What bounds it:
   posts to PostHog directly. The proxy forwards the visitor's IP to PostHog as `X-Forwarded-For`,
   so PostHog still sees the visitor's IP address. **The PostHog project must have _Discard client
   IP data_ enabled**; PostHog still derives the country before discarding the IP, and the country
-  is kept on purpose.
+  is kept on purpose. For a connected depositor that country sits on the events that carry their
+  address, and this setting, which lives in the PostHog project rather than in this repository, is
+  the only thing that keeps the raw IP off an identified user.
 - **No project key in the bundle.** The app sends no `api_key`. The sidecar proxy holds the
   PostHog project key, adds it to each batch and drops any key a client sends. A key that earlier
   builds shipped must be rotated; after that the key cannot be copied from the bundle and used to
@@ -875,9 +1035,27 @@ What bounds it:
   anyone can still send fake events through it: treat event data as untrusted for attribution.
   Its abuse must be bounded by edge rate limiting on the route, a deployment control that is not
   yet in place, and by the PostHog project's billing limit.
-- **No third-party script, no storage.** Events are a plain `fetch` with `credentials: "omit"`
-  and no referrer. The visit and session ids live in memory only. The app only reads the
-  website's `bbn_src` cookie, and treats its contents as untrusted input.
+- **Off until the visitor accepts.** The cookie consent banner
+  (`services/vault/src/components/shared/CookieConsentBanner.tsx`) offers _Accept all_,
+  _Essential only_ and _Deny_. `trackEvent` sends nothing unless the answer is _Accept all_; an
+  event before that is dropped, not held. On _Accept all_ the current page view is sent. The answer
+  is kept in `localStorage` (`tbv-cookie-consent`, `cookieConsentStorage.ts`); a missing, unknown or
+  unreadable record means no answer, so analytics stays off. The banner shows only when analytics
+  is configured. There is no in-app setting to change the answer yet (#3021).
+- **No third-party script, no analytics storage.** Events are a plain `fetch` with
+  `credentials: "omit"` and no referrer. The visit and session ids live in memory only. The app only
+  reads the website's `bbn_src` cookie, when it builds the first event after _Accept all_ (the
+  geofence can still drop that event), and treats its contents as untrusted input.
+- **Wallet cookies follow the answer.** wagmi keeps the Ethereum connection in first-party
+  `wagmi.*` cookies, which are essential and are written before the visitor answers. On _Deny_
+  `walletCookieStorage.ts` deletes them, when the answer is given and on every page load after it,
+  and stops writing them; the wallet then connects again on each visit.
+- **Reown AppKit telemetry is outside the gate (known gap).** The wallet modal
+  (`@reown/appkit` 1.8.12) posts its own events to `pulse.walletconnect.org`, each with the page
+  URL and the connected address. Both AppKit initializers turn its analytics off, which stops the
+  optional events, but AppKit still sends `INITIALIZE` and `CONNECT_SUCCESS` (`MANDATORY_EVENTS`
+  in its `EventsController`) whatever the visitor answers. The CSP's `connect-src https:` does not
+  block it. Re-check this on every AppKit bump.
 - **Nothing before the geofence passes.** Every event is held in memory (at most 50) until the
   startup checks, the geofence and then the GraphQL health check, have finished, and is sent if
   the geofence passed. Held and later events are dropped for a geo-blocked visitor, who sees only
@@ -889,7 +1067,8 @@ What bounds it:
   passed one.
 - **Global Privacy Control opts out.** When `navigator.globalPrivacyControl` is true, nothing is
   sent.
-- **No person profiles.** Every event carries `$process_person_profile: false`.
+- **No person profiles.** Every event carries `$process_person_profile: false`. This does not
+  stop events being grouped by `wallet_address` (see above).
 
 **Changing what any of that code sends is a privacy change.** Review it the same way you would
 review re-enabling Sentry tracing.
@@ -1087,16 +1266,22 @@ only repository-local safeguards.
     `preparePegin` refuses the root unless `getPublicKeyHex()` still matches the depositor
     snapshot. An unobserved switch away and back is a known gap until the wallet attests the key it
     derived under.
-17. **A redeem that skips the activation deadline margin reveals the secret only after Bitcoin data
-    proves the PegIn is a valid spend of the HTLC**: the PegIn, fetched by the on-chain signed
-    PegIn's txid, spends the on-chain HTLC outpoint with a witness Bitcoin would accept — the
-    preimage of the on-chain hashlock and every signature the leaf requires. The proof shows a valid
-    spend, not that it was broadcast or that the HTLC is unspent. A mempool API's spend report alone
-    never offers or submits activate-and-redeem.
-18. **No indexer answer decides whether activate-and-redeem is offered before the activation
-    deadline**: the vault, its status, key, HTLC outpoint, PegIn txid and Pre-PegIn all come from the
-    registry and Bitcoin. A row left out or wrong in any of those cannot hide the exit, as long as
-    the page itself renders.
+17. **Only Bitcoin data proving the PegIn is a valid spend of the HTLC may remove normal activation
+    from a Verified vault's row, make activate-and-redeem that row's action, or let a redeem skip
+    the activation deadline margin**: the PegIn, fetched by the on-chain signed PegIn's txid, spends
+    the on-chain HTLC outpoint with a witness Bitcoin would accept — the preimage of the on-chain
+    hashlock and every signature the leaf requires. The proof shows a valid spend, not that it was
+    broadcast or that the HTLC is unspent. A mempool API's spend report alone does none of the
+    three. Without the proof, activate-and-redeem is offered only after a failed activation, behind
+    the confirmation dialog and its acknowledgement, and is held to the same deadline margin as
+    activation at both check points: on the first reads and on a fresh head before the write. A
+    row's activate-and-redeem whose confirm no longer reads the proof as proven is held to it too. The
+    expired-vault redeem is never submitted without the proof.
+18. **No indexer answer decides whether a stuck vault's activate-and-redeem is offered before the
+    activation deadline**: the vault, its status, key, HTLC outpoint, PegIn txid and Pre-PegIn all
+    come from the registry and Bitcoin. A row left out or wrong in any of those cannot hide the
+    exit, as long as the page itself renders. The activate-and-redeem offered after a failed
+    activation is outside this invariant: it is reached from an indexed row's activation flow.
 
 ## Attack scenarios matrix
 
@@ -1119,12 +1304,13 @@ only repository-local safeguards.
 | Activation          | —         | Wrong preimage submitted to `activateVaultWithSecret`                             | Funds permanently locked                                                | SDK pre-check when `hashlock` is supplied; the vault app always supplies it                                     | SDK `activateVault` tests                                         |
 | Activation          | —/C       | The wallet's gas estimate lands on the registry's catch-and-redeem path, so the activation transaction succeeds but redeems the vault instead of activating it | Position never opened; the BTC returns through the VP payout with the secret public in calldata | `planActivationGasLimit` searches the limit with `eth_simulateV1`, starting from the registry's `minActivationGas` gate as a provably failing lower bound (`BTCVaultRegistry.sol:728 @102e78c5`), and refuses a limit at which the registry emits the depositor-key `VaultClaimableBy`; the chosen limit is re-checked as the send's pre-flight and passed to the wallet | `activationGasLimit.test.ts`, `vaultActivationService.test.ts` |
 | Activation          | B/—       | The deposit form's cap check reads a cached `maxVaultsPerPosition` and an indexer vault count, so a deposit into a position that is already full, or that the depositor's own unactivated deposits will fill (a concurrent tab, an earlier session), is registered and its Pre-PegIn broadcast | The registry redeems the vault at activation instead of activating it: the ETH peg-in fee, the activation gas and the BTC claim costs are lost, and the BTC returns through the VP payout | A fresh, fail-closed on-chain check before a new deposit's chain switch and every signing prompt (only the BTC wallet's liveness probe, which can ask a locked wallet to unlock, runs earlier), before each registration attempt, and before every new or resumed Pre-PegIn broadcast: the vault's application is asked `allowedToDeposit` for the deposit plus the depositor's other Pending and Verified vaults in that application, read from the registry's `getDepositorVaultIds` and each vault's on-chain status, never from the indexer; every chain read of one check is pinned to one block (the head less a small lag), so a load-balanced RPC answering from nodes at different heights cannot make a vault that activates mid-check disappear from both counts. At broadcast a Pending vault registered after the deposit is left out only when the mempool API answers "not found" for its Pre-PegIn (it has locked nothing, and its own broadcast check counts this deposit if its client runs this check); any other answer or a failed lookup counts it, and a refusal that rests on a failed lookup is reported as "couldn't check", not "full". So of two unbroadcast registered deposits that fit only one at a time the earlier is broadcast and the later refused. **Residual:** the reads reserve nothing, so a concurrent activation or broadcast, a limit change after the last check, a deposit registered in the blocks the pinned reads lag behind, a later deposit whose client does not run this check and broadcasts after this one's check, or a mempool API that denies a later deposit's broadcast Pre-PegIn can still lead to a redeem (closing it needs a contract-side reservation); a Pending vault past its acknowledgment window or a Verified vault past its activation window is over-counted until its expiry is reported, so an abandoned deposit holds its room until then; the later of two unbroadcast registered deposits that fit only one at a time loses its peg-in fee | `positionCapacity.test.ts`, `depositorVaultIds.test.ts`, `useDepositFlow.test.tsx`, E2E `position-capacity.spec.ts`, E2E `--inject-position-full` |
-| Activation          | C         | A mempool API reports a healthy Verified BTCVault's HTLC as spent by its PegIn (an `outspend` naming the public PegIn txid, served with a fabricated witness), so the app shows "Activation incomplete", hides Activate and offers only activate-and-redeem | The depositor redeems a BTCVault that could have activated: the secret is revealed, the position never opens, and the BTC returns through the VP payout minus commission | The stuck state also requires the PegIn, fetched by the on-chain signed PegIn's txid, to spend the registered HTLC outpoint with a witness Bitcoin would accept: leaf committed to the HTLC output of the registered Pre-PegIn, preimage of the registered hashlock, every required signature valid (`verifyPeginHashlockSpend`); the row fails open to normal activation, and the confirm re-runs the proof before the secret check and the Ethereum wallet prompt and refuses without it. **Residual:** the participants' PegIn signatures are public (`getPeginInputSignaturesForVault`), so once the secret is public (e.g. a reverted activation's calldata) anyone can assemble a valid PegIn and show the stuck state without broadcasting it — and, while the HTLC is unspent, could equally broadcast it and sweep the HTLC for real | SDK `verifyPeginHashlockSpend.test.ts` (incl. a real signet PegIn), `outspend.test.ts`, `useStuckVaults.test.ts`, `useVaultActions.test.ts`, `useClaimExpiredVault.test.tsx` |
+| Activation | C | A mempool API reports a healthy Verified BTCVault's HTLC as spent by its PegIn (an `outspend` naming the public PegIn txid, served with a fabricated witness), so the app shows "Activation incomplete", hides Activate and offers only activate-and-redeem | The depositor redeems a BTCVault that could have activated: the secret is revealed, the position never opens, and the BTC returns through the VP payout minus commission | The stuck state also requires the PegIn, fetched by the on-chain signed PegIn's txid, to spend the registered HTLC outpoint with a witness Bitcoin would accept: leaf committed to the HTLC output of the registered Pre-PegIn, preimage of the registered hashlock, every required signature valid (`verifyPeginHashlockSpend`); the row fails open to normal activation, so the forged report neither removes Activate nor makes activate-and-redeem the row's action. Both confirms re-run the proof before the secret check and the Ethereum wallet prompt: the expired-vault redeem refuses without it, and activate-and-redeem, whose confirm can run without it after a failed activation or when a row's proof no longer reads as proven, is then held to the activation deadline margin. **Residual:** the participants' PegIn signatures are public (`getPeginInputSignaturesForVault`), so once the secret is public (e.g. a reverted activation's calldata) anyone can assemble a valid PegIn and show the stuck state without broadcasting it — and, while the HTLC is unspent, could equally broadcast it and sweep the HTLC for real | SDK `verifyPeginHashlockSpend.test.ts` (incl. a real signet PegIn), `outspend.test.ts`, `useStuckVaults.test.ts`, `useVaultActions.test.ts`, `useClaimExpiredVault.test.tsx` |
+| Activation | —/C | After a failed activation the depositor uses Withdraw (activate-and-redeem) on a Verified BTCVault whose HTLC is not proven spent; or an Ethereum RPC answers the activation's simulations with a contract revert, so Activate never works and Withdraw sits beside Retry | The secret is revealed and the position never opens. If the redeem lands, the BTC returns only through the PegIn broadcast and the VP payout, minus commission, in place of a refund that needs no one else. If it is mined and reverts, the secret is public and the BTCVault is still Verified | Without the proof, Withdraw is offered only for the failure kinds `classifyActivationFailure` allows (a mined revert or a decoded pre-send contract refusal that is not one the redeem's own path also raises, an Aave-scope pause), never on a row, and opens the confirmation dialog: the not-proven text names what is given up, or says the secret is already public when the failure shown is a mined activation revert, and the secret is derived only after the acknowledgement. The handler holds the redeem to the activation deadline margin on the first reads and on a fresh head before the write, fails closed on an unreadable window, and checks the hashlock before calldata. The app sets the gas limit (one node estimate × 1.5) and the pre-send simulation runs at it. **Residual:** a precondition that flips after the simulation (a protocol pause, or the deadline when the wallet prompt outlasts the margin) still mines a revert with the secret in calldata; the app does not remember a public secret, so inside the margin this Withdraw is refused even after a mined revert; a BTCVault that is Redeemed with its HTLC unspent has no action in the app if no VP daemon broadcasts the PegIn; VP liveness is not checked before the redeem; under an Aave-scope pause already in place the activation step is not reached, so this Withdraw is not offered there | `activationFailureKind.test.ts`, `ResumeDepositContent.test.tsx`, `DepositProgressView.test.tsx`, `useVaultActions.test.ts`, `vaultActivationService.test.ts`, `EmergencyWithdrawConfirmContent.test.tsx` |
 | Artifacts           | A         | VP serves a well-formed artifact manifest and CBOR sessions that match their SHA-256 ETags but whose content cannot decrypt a challenge | **Loss of independent claim capability**, discovered only at claim time | **Known gap** — the vault id, the manifest and session shapes, the vault binding and, when this browser holds a readable presign record, the presign fingerprint are checked before any session is fetched, and each session is written to the tar only after its SHA-256 matches its ETag; decryptability is not (no client-side BaBe verifier) | close with a client-side artifact verifier before activation       |
 | VP auth             | A/D       | Compromised proxy impersonates a vault provider                                   | Integrity of the whole deposit flow                                     | BIP-322 identity pinned per subject to the vault's frozen-epoch on-chain operation key; no live-key refresh; 2h ephemeral-key lifetime cap | `serverIdentity.test.ts`, `tokenRegistry.test.ts`                  |
 | VP responses        | A         | Malformed or hostile VP response is cast without inspection                       | User fund loss / wedged flow                                            | `validators.ts` runtime checks; 2 MiB typed-response cap; no retry on writes                                    | `validators.test.ts`, `json-rpc-client.test.ts`                   |
 | Indexer             | B         | Wrong vault status induces an irreversible user action                            | User fund loss (indirect)                                               | Signature-bound values never sourced from the indexer; `terminalMilestones` refuses storage-only classification | deposit-context tests                                             |
-| Indexer             | B         | Indexer leaves a stuck vault out of its list, or reports a wrong status, depositor key, HTLC vout, PegIn hash or Pre-PegIn for it, until the activation deadline passes | Activate-and-redeem is never offered, and the contract refuses it after the deadline; the depositor must then rely on the expired-vault redeem | Stuck vaults are found from the registry's `getDepositorVaultIds` and on-chain records plus the Bitcoin proof, and their row is built from those values alone, replacing or standing in for the indexed row. **Residual:** the indexer-fed Aave config check can replace the page or hold a loader, which is a visible outage for all users; on a cold load a hung vault list or position read holds the `/vaults` loader until a stuck-vault read has found the vault; a protocol params read failure replaces the rows with the provider's error panel; past the deadline an omitted row disappears and the expired-vault redeem is offered only from indexer rows; a malicious Ethereum RPC can still hide the state | `useStuckVaults.test.ts`, `stuckVaultRows.test.ts`, `computeDepositPollingResult.test.ts`, `useVaultsPageEmptiness.test.ts`, E2E `stuck-from-chain.spec.ts` |
+| Indexer | B | Indexer leaves a stuck vault out of its list, or reports a wrong status, depositor key, HTLC vout, PegIn hash or Pre-PegIn for it, until the activation deadline passes | Activate-and-redeem is never offered, and the contract refuses it after the deadline; the depositor must then rely on the expired-vault redeem | Stuck vaults are found from the registry's `getDepositorVaultIds` and on-chain records plus the Bitcoin proof, and their row is built from those values alone, replacing or standing in for the indexed row. **Residual:** the indexer-fed Aave config check can replace the page or hold a loader, which is a visible outage for all users; on a cold load a hung vault list or position read holds the `/vaults` loader until a stuck-vault read has found the vault; a protocol params read failure replaces the rows with the provider's error panel; past the deadline an omitted row disappears and the expired-vault redeem is offered only from indexer rows; the activate-and-redeem offered after a failed activation is reached only from an indexed row's activation flow, so an omitted row hides it together with Activate; a malicious Ethereum RPC can still hide the state | `useStuckVaults.test.ts`, `stuckVaultRows.test.ts`, `computeDepositPollingResult.test.ts`, `useVaultsPageEmptiness.test.ts`, E2E `stuck-from-chain.spec.ts` |
 | Indexer             | B         | Indexer rewrites a reserve's hub, asset ID or decimals but keeps its underlying   | Borrow decided on false rates, liquidity or Max amount                  | Every indexed reserve's underlying, hub, asset ID and decimals proven via Core Spoke `getReserve`               | `fetchConfig.test.ts`                                             |
 | Indexer             | B         | Indexer lists a vault ID the registry does not hold for the depositor, or omits a sibling, so sibling discovery aborts a refund or a resume | Refund or resume blocked while the bad listing persists; nothing is signed | Sibling candidates come from the registry's `getDepositorVaultIds`, read with `getProtocolInfoBatch` at one pinned block; a failed read aborts instead of dropping a candidate, and a short sibling set still refuses before signing. **Residual:** the indexer can still block a resume through its other inputs, by withholding them or serving a wrong value. A resume takes the Pre-PegIn hex from it, and a resume broadcast also takes the vault row and the batch list `assertResumePositionCapacity` verifies, so a fake or omitted batch member still blocks that broadcast for every wallet | `prePeginSiblings.test.ts`, `vaultRefundService.test.ts`, `rebuildDepositTerms.test.ts` |
 | Indexer             | B         | Indexer withholds or corrupts a vault's row or its provider's row, or is down, while a depositor refunds an expired vault | Refund blocked while that lasts; nothing is signed and the BTC stays in the HTLC | Once a refund is offered, the preview and the broadcast take only the vault id from the indexer's row: an id the registry does not hold fails its chain read; any other id makes the preview and the spend checks describe that vault, and a broadcast signs only for a vault of the connected depositor. The Pre-PegIn bytes are raced from Bitcoin by the on-chain txid and from the vault's `PegInSubmitted` log; each answer has its witness dropped and must hash to the on-chain `prePeginTxHash`, and one read gives up after 20s. Participant keys and params come from chain at the vault's frozen epochs and stamped versions (`readRefundPrePeginContext`), and the depositor key from the wallet. A wrong participant key fails the HTLC comparison before the wallet prompt, and a wrong depositor key is refused earlier, at `fromFundedTransaction`'s CPFP anchor check. **Residual:** the list that offers the refund is still indexer-sourced, so the indexer can still keep the action from appearing or enabling: by withholding a row, by malforming a field so `transformVaultItem` drops the row, or by serving a well-formed wrong value for an input that decides the offer: `status` (only PENDING and VERIFIED rows get the chain expiry check), `depositorBtcPubKey` (the ownership check disables Withdraw), `unsignedPrePeginTx` (the maturity probe polls another txid), `offchainParamsVersion` (an unknown version leaves no timelock, so maturity stays unknown) or `htlcVout` (the spend probe can read the HTLC as already spent). Closing that needs the list and all of these inputs read from the registry, not only the ids from `getDepositorVaultIds`. Adversary C can block on its own, through either service: the RPC alone blocks the preview and the broadcast, because the vault record, keys and params have no other source; the mempool API alone blocks the broadcast through `pushTx`, a false 404 from it reads as nothing to refund, and without its confirmation count the offer stays closed unless the txid is already cached as mature. After a broadcast `useRefundState` copies row fields to local storage; that is bookkeeping and cannot block the refund | `vaultRefundService.test.ts`, `query.test.ts`, `readRefundPrePeginContext.test.ts`, E2E `refund-from-chain-expiry.spec.ts` |
@@ -1142,6 +1328,7 @@ only repository-local safeguards.
 | Headers             | D         | App is framed for clickjacking; no HSTS on the prod origin                        | Integrity                                                               | **Known gap** — `X-Frame-Options`/HSTS are dev-server-only and cannot ship via `<meta>`                         | verify CDN configuration                                          |
 | Telemetry           | —         | Re-enabling tracing or replay transmits depositor addresses                       | Confidentiality (PII)                                                   | Both deliberately disabled with documented reasons                                                              | `telemetry.test.ts`                                               |
 | Telemetry           | —         | Refactor renames a secret-bearing field out of the denylist                       | Confidentiality of vault secrets (silent)                               | Exact-field-name denylist; binary and byte-array handling                                                       | `telemetry.test.ts`                                               |
+| Telemetry           | —/G       | Analytics links a session, and a connected depositor's visits, to their identity  | Confidentiality (PII): addresses, sources, vault deposit progress, borrows and withdrawals | Accepted risk: allow-listed fields, off unless configured, off until the visitor accepts, GPC opts out          | `analytics/__tests__/trackEvent.test.ts`, `walletCookieStorage.test.ts`, `AnalyticsTracker.test.tsx`, `walletConnections.test.ts`, `useDepositFlow.test.tsx`, `useBroadcastState.test.ts`, `useVaultActions.test.ts`, `useBorrowTransaction.test.tsx`, `useWithdrawCollateralTransaction.test.tsx` |
 | Supply chain        | F         | Malicious npm release lands in the tree                                           | **Total compromise**                                                    | `minimum-release-age=1440`, frozen lockfile, store integrity, `onlyBuiltDependencies`, pinned versions          | `.npmrc`, syncpack in CI                                          |
 | Supply chain        | F         | Known-vulnerable transitive dependency ships                                      | Varies                                                                  | **Known gap** — no `pnpm audit`/SCA gate in `verify.yml`                                                        | add advisory gate                                                 |
 | Supply chain        | F         | Published SDK carries a transaction-construction bug to integrators               | User fund loss, off-repo                                                | Provenance on publish; critical-path review                                                                     | `package-release.yml`                                             |
@@ -1219,13 +1406,13 @@ that produced it, and any modifier applied · suggested remediation if you have 
 
 Concrete calibration examples for this repository. These are illustrations, not an exhaustive list.
 
-| Severity          | Example finding in this repo                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
-| ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Severity          | Example finding in this repo                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **Critical**      | Any path that lets a VP-supplied value reach a signature without independent re-derivation — a payout amount, an HTLC value, or PSBT sighash metadata (I4 × L2, ↑ silent). Removal or weakening of a WASM value guard on a path feeding a signed transaction (I4 × L2). A `VAULT_WASM_COMMIT` bump that changes expander output and ships without golden-vector verification, invalidating in-flight deposits (I4 × L2). Accepting a claimer-artifact package that passes every structural check but cannot decrypt a challenge, discovered only at claim time (I4 × L1 → High, ↑ silent → Critical). A telemetry refactor that renames a secret-bearing field out of the denylist and silently discloses vault secrets (I3 × L2 → High, ↑ silent → Critical). Write access to the vault S3 bucket or the release OIDC role, i.e. arbitrary JavaScript in every user's browser with a wallet connected (I4 × L1 → High by matrix; ↑ raise to Critical, since it is unattributable and defeats every other control). `'unsafe-inline'` or `'unsafe-eval'` added to `script-src` (I3 × L3). |
-| **High**          | Undersigning or oversigning the challenger set — recovery material missing for an active challenger, or a signature handed to an unrecognised key (I4 × L1). A wrong-but-valid `contracts.btcVaultRegistry` shipping to production (I4 × L1). A `localStorage`-sourced value reaching PSBT construction without passing `hasValidSecurityFields` (I3 × L2). Enabling Sentry tracing or replay without the corresponding URL scrubber, transmitting depositor addresses (I3 × L2).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
-| **Medium**        | Screening silently disabled by a typo'd `NEXT_PUBLIC_TBV_UTILS_API` (I3 × L2 by impact of the compliance bypass, ↓ because the gate is advisory client-side ⇒ Medium; state the reasoning). Missing `X-Frame-Options`/HSTS at the CDN, enabling clickjacking of the dApp (I2 × L2). A known-vulnerable transitive dependency shipping because no SCA gate exists (I2 × L2). A tampered `localStorage` entry wiping all pending deposit records (I2 × L2).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
-| **Low**           | An external link with `target="_blank"` and no `rel="noopener"` (I1 × L2). `connect-src https:` remaining broad in an environment where a narrow allowlist is feasible (I1 × L2 — raise if paired with any script-injection path). Verbose error text exposing an internal endpoint URL in a user-facing message (I1 × L2).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
-| **Informational** | `claude-md-drift.yml` reporting stale critical paths to a tracker issue rather than gating merges. `nx affected`-scoped tests in `verify.yml` while build and lint are full-sweep.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| **High**          | Undersigning or oversigning the challenger set — recovery material missing for an active challenger, or a signature handed to an unrecognised key (I4 × L1). A wrong-but-valid `contracts.btcVaultRegistry` shipping to production (I4 × L1). A `localStorage`-sourced value reaching PSBT construction without passing `hasValidSecurityFields` (I3 × L2). Enabling Sentry tracing or replay without the corresponding URL scrubber, transmitting depositor addresses (I3 × L2).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| **Medium**        | Screening silently disabled by a typo'd `NEXT_PUBLIC_TBV_UTILS_API` (I3 × L2 by impact of the compliance bypass, ↓ because the gate is advisory client-side ⇒ Medium; state the reasoning). Missing `X-Frame-Options`/HSTS at the CDN, enabling clickjacking of the dApp (I2 × L2). A known-vulnerable transitive dependency shipping because no SCA gate exists (I2 × L2). A tampered `localStorage` entry wiping all pending deposit records (I2 × L2).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| **Low**           | An external link with `target="_blank"` and no `rel="noopener"` (I1 × L2). `connect-src https:` remaining broad in an environment where a narrow allowlist is feasible (I1 × L2 — raise if paired with any script-injection path). Verbose error text exposing an internal endpoint URL in a user-facing message (I1 × L2).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| **Informational** | `claude-md-drift.yml` reporting stale critical paths to a tracker issue rather than gating merges. `nx affected`-scoped tests in `verify.yml` while build and lint are full-sweep.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 
 ## Contributor / reviewer checklist
 
