@@ -102,7 +102,7 @@ jobs:
             {"environment":"vault-staging-devnet","network":"staging","expected_kind":"test","aws_account":"537927626649"},
             {"environment":"vault-testnet-3","network":"testnet","expected_kind":"test","aws_account":"615368094160","prod":true},
             {"environment":"vault-real-money-devnet","network":"real-money-devnet","expected_kind":"production","aws_account":"537927626649","role":"gha-s3-frontend-push-real-money-devnet","main_only":true},
-            {"environment":"vault-mainnet","network":"mainnet","expected_kind":"production","aws_account":"490721144737","prod":true,"role":"gha-s3-frontend-push-vault-mainnet","checksum_role":"gha-s3-frontend-push-vault-mainnet","final_tag_only":true,"mempool_api":"https://mempool.babylonlabs.io","utils_api":"https://utils-api.mainnet.babylonlabs.io","ordinals_api":"https://utils-api.mainnet.babylonlabs.io","canonical":"https://tbv.babylonlabs.io"}
+            {"environment":"vault-mainnet","network":"mainnet","expected_kind":"production","aws_account":"490721144737","prod":true,"role":"gha-s3-frontend-push-vault-mainnet","checksum_role":"gha-s3-frontend-push-vault-mainnet","final_tag_only":true,"mempool_api":"https://mempool.babylonlabs.io","utils_api":"https://utils-api.mainnet.babylonlabs.io","ordinals_api":"https://utils-api.mainnet.babylonlabs.io","canonical":"https://tbv.babylonlabs.io","eth_rpc":"profile"}
           ]'
           # "role" names a dedicated AWS role for that environment (default: gha-s3-frontend-push).
           # A "main_only" entry publishes with a role that trusts refs/heads/main alone, so off main
@@ -186,6 +186,8 @@ jobs:
           S3_PUBLIC_BUCKET_NEW: ${{ vars.S3_PUBLIC_BUCKET_NEW }}
           S3_CHECKSUM_BUCKET_NEW: ${{ vars.S3_CHECKSUM_BUCKET_NEW }}
           NEXT_PUBLIC_TBV_ORDINALS_API_URL: ${{ vars.NEXT_PUBLIC_TBV_ORDINALS_API_URL }}
+          NEXT_PUBLIC_ETH_RPC_URL: ${{ vars.NEXT_PUBLIC_ETH_RPC_URL }}
+          ETH_RPC_SOURCE: ${{ matrix.eth_rpc }}
           EXPECTED_CANONICAL: ${{ matrix.canonical }}
           EXPECTED_MEMPOOL_API: ${{ matrix.mempool_api }}
           EXPECTED_UTILS_API: ${{ matrix.utils_api }}
@@ -194,8 +196,11 @@ jobs:
           set -euo pipefail
           shopt -s nocasematch
           https_url_re='^https://[a-z0-9]([a-z0-9.-]*[a-z0-9])?(:[0-9]+)?(/[^[:space:]]*)?$'
+          parses_as_https() {
+            node -e 'try { const u = new URL(process.argv[1].trim().replace(/\/$/, "")); process.exit(u.protocol === "https:" && u.hostname !== "" && u.username === "" && u.password === "" && u.search === "" && u.hash === "" ? 0 : 1); } catch { process.exit(1); }' "$1"
+          }
           problems=()
-          for name in NEXT_PUBLIC_TBV_UTILS_API NEXT_PUBLIC_MEMPOOL_API NEXT_PUBLIC_CANONICAL NEXT_PUBLIC_REOWN_PROJECT_ID S3_PUBLIC_BUCKET_NEW S3_CHECKSUM_BUCKET_NEW; do
+          for name in NEXT_PUBLIC_TBV_UTILS_API NEXT_PUBLIC_MEMPOOL_API NEXT_PUBLIC_TBV_ORDINALS_API_URL NEXT_PUBLIC_CANONICAL NEXT_PUBLIC_REOWN_PROJECT_ID S3_PUBLIC_BUCKET_NEW S3_CHECKSUM_BUCKET_NEW; do
             value="${!name:-}"
             if [ -z "${value//[[:space:]]/}" ]; then
               problems+=("$name is empty")
@@ -204,11 +209,24 @@ jobs:
           for name in NEXT_PUBLIC_MEMPOOL_API NEXT_PUBLIC_TBV_UTILS_API NEXT_PUBLIC_TBV_ORDINALS_API_URL; do
             value="${!name:-}"
             if [ -n "${value//[[:space:]]/}" ]; then
-              if [[ ! "$value" =~ $https_url_re || "$value" == *signet* || "$value" == *testnet* ]]; then
-                problems+=("$name must be an https Bitcoin mainnet URL with a host, not a signet or testnet one")
+              if [[ ! "$value" =~ $https_url_re || "$value" == *signet* || "$value" == *testnet* ]] || ! parses_as_https "$value"; then
+                problems+=("$name must be a valid https Bitcoin mainnet URL with a host and no credentials, query or fragment, not a signet or testnet one")
               fi
             fi
           done
+          if [[ "${NEXT_PUBLIC_TBV_ORDINALS_API_URL:-}" == */ ]]; then
+            problems+=("NEXT_PUBLIC_TBV_ORDINALS_API_URL must not end with a slash: the app appends its path to the value as written")
+          fi
+          if [ -n "$ETH_RPC_SOURCE" ] && [ "$ETH_RPC_SOURCE" != "profile" ]; then
+            problems+=("matrix eth_rpc must be \"profile\" or absent, got \"$ETH_RPC_SOURCE\"")
+          fi
+          if [ -n "${NEXT_PUBLIC_ETH_RPC_URL//[[:space:]]/}" ]; then
+            if [ "$ETH_RPC_SOURCE" = "profile" ]; then
+              problems+=("NEXT_PUBLIC_ETH_RPC_URL must be unset for this environment: its build uses the profile's RPC")
+            elif [[ ! "$NEXT_PUBLIC_ETH_RPC_URL" =~ $https_url_re || "$NEXT_PUBLIC_ETH_RPC_URL" == *sepolia* || "$NEXT_PUBLIC_ETH_RPC_URL" == *holesky* || "$NEXT_PUBLIC_ETH_RPC_URL" == *hoodi* || "$NEXT_PUBLIC_ETH_RPC_URL" == *testnet* ]] || ! parses_as_https "$NEXT_PUBLIC_ETH_RPC_URL"; then
+              problems+=("NEXT_PUBLIC_ETH_RPC_URL must be a valid https URL with a host and no credentials, query or fragment, not a sepolia, holesky, hoodi or testnet one")
+            fi
+          fi
           if [ -n "$EXPECTED_MEMPOOL_API" ] && [ "${NEXT_PUBLIC_MEMPOOL_API:-}" != "$EXPECTED_MEMPOOL_API" ]; then
             problems+=("NEXT_PUBLIC_MEMPOOL_API must be exactly $EXPECTED_MEMPOOL_API for this environment")
           fi
@@ -219,7 +237,7 @@ jobs:
             problems+=("NEXT_PUBLIC_TBV_ORDINALS_API_URL must be exactly $EXPECTED_ORDINALS_API for this environment")
           fi
           if [ -n "${NEXT_PUBLIC_CANONICAL:-}" ] && [ -n "${NEXT_PUBLIC_CANONICAL//[[:space:]]/}" ]; then
-            if [[ ! "$NEXT_PUBLIC_CANONICAL" =~ $https_url_re || "$NEXT_PUBLIC_CANONICAL" == *testnet* ]]; then
+            if [[ ! "$NEXT_PUBLIC_CANONICAL" =~ $https_url_re || "$NEXT_PUBLIC_CANONICAL" == *testnet* ]] || ! parses_as_https "$NEXT_PUBLIC_CANONICAL"; then
               problems+=("NEXT_PUBLIC_CANONICAL must be an https origin that is not a testnet host")
             elif [ -n "$EXPECTED_CANONICAL" ] && [ "${NEXT_PUBLIC_CANONICAL%/}" != "$EXPECTED_CANONICAL" ]; then
               problems+=("NEXT_PUBLIC_CANONICAL must be $EXPECTED_CANONICAL for this environment")
