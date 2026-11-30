@@ -100,8 +100,8 @@ vi.mock("@babylonlabs-io/wallet-connector/btc-eth", () => ({
 // unconditionally at module scope. Its own import graph (DepositForm,
 // DepositSignContent, ResumeDepositContent, and a dozen `hooks/deposit/*`
 // files) directly imports several more `@babylonlabs-io/wallet-connector`
-// exports (useChainConnector, getSharedWagmiConfig, isUserRejectionMessage,
-// …) that the mock above doesn't provide. Stubbing the dead subtree here is
+// exports (useChainConnector, getSharedWagmiConfig, …) that the mock above
+// doesn't provide. Stubbing the dead subtree here is
 // far more targeted than growing the wallet-connector mock to satisfy code
 // that never executes.
 vi.mock("@/components/simple/SimpleDeposit", () => ({

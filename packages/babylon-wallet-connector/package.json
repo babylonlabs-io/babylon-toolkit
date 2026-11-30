@@ -39,7 +39,6 @@
     "preview": "vite preview",
     "storybook": "storybook dev -p 6006",
     "build-storybook": "storybook build",
-    "release": "npm run build && changeset publish",
     "extensions:download": "tsx tests/e2e/setup/downloadExtensions.ts",
     "test:e2e:setup": "npm run extensions:download",
     "test:e2e": "playwright test --project=e2e",
@@ -67,8 +66,7 @@
     "@keplr-wallet/types": "0.12.272",
     "@reown/appkit": "1.8.12",
     "@reown/appkit-adapter-wagmi": "1.8.12",
-    "nanoevents": "9.1.0",
-    "usehooks-ts": "3.1.1"
+    "nanoevents": "9.1.0"
   },
   "files": [
     "dist"
@@ -88,7 +86,7 @@
     "@keystonehq/sdk": "0.22.1",
     "@reown/appkit-adapter-bitcoin": "1.8.12",
     "@tanstack/react-query": "^5.74.4",
-    "bitcoinjs-lib": "6.1.7",
+    "bitcoinjs-lib": "6.1.10",
     "react": "18.3.1",
     "react-dom": "18.3.1",
     "tailwind-merge": "2.5.4",
@@ -97,8 +95,7 @@
   },
   "devDependencies": {
     "@babylonlabs-io/ledger-vault-signer": "workspace:*",
-    "@bitcoin-js/tiny-secp256k1-asmjs": "2.2.3",
-    "@changesets/cli": "2.29.8",
+    "@bitcoin-js/tiny-secp256k1-asmjs": "2.2.5",
     "@chromatic-com/storybook": "3.2.7",
     "@commitlint/cli": "19.8.1",
     "@commitlint/config-conventional": "19.8.1",
@@ -119,7 +116,6 @@
     "@semantic-release/npm": "12.0.2",
     "@storybook/addon-essentials": "8.6.15",
     "@storybook/addon-interactions": "8.6.15",
-    "@storybook/blocks": "8.6.15",
     "@storybook/react": "8.6.15",
     "@storybook/react-vite": "8.6.15",
     "@storybook/test": "8.6.15",
@@ -135,7 +131,7 @@
     "@vitejs/plugin-react": "4.7.0",
     "autoprefixer": "10.4.21",
     "bip174": "2.1.1",
-    "bitcoinjs-lib": "6.1.7",
+    "bitcoinjs-lib": "6.1.10",
     "buffer": "6.0.3",
     "dotenv": "16.6.1",
     "eslint": "9.32.0",

@@ -11,6 +11,7 @@ export const ERROR_CODES = {
   EXTENSION_CONTEXT_INVALIDATED: "EXTENSION_CONTEXT_INVALIDATED", // Context invalidated
   CONNECTION_REJECTED: "CONNECTION_REJECTED", // User rejected
   CONNECTION_CANCELED: "CONNECTION_CANCELED", // User canceled
+  APPROVAL_PENDING: "APPROVAL_PENDING", // Wallet already has an approval open; it refused this request and left that one in place
   CHAIN_ID_NOT_INITIALIZED: "CHAIN_ID_NOT_INITIALIZED", // Chain ID missing
   RPC_URL_NOT_INITIALIZED: "RPC_URL_NOT_INITIALIZED", // RPC URL missing
   FAILED_TO_ADD_CHAIN: "FAILED_TO_ADD_CHAIN", // Add chain failed
