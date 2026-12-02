@@ -2506,7 +2506,7 @@ export const COPY = {
       safeModeOn: "On",
       safeModeOff: "Off",
       safeModeTooltip: (minHealthFactor: number) =>
-        `Keeps your health factor at ${minHealthFactor} or above, so a small price move or interest is less likely to trigger liquidation. Turn it off to borrow closer to the liquidation limit.`,
+        `Limits new borrows to amounts that leave your projected health factor at ${minHealthFactor} or above, so a small price move or interest is less likely to trigger liquidation. Turn it off to borrow closer to the liquidation limit.`,
       safeModeOffWarning:
         "Safe mode is off. A small price move or interest can trigger liquidation.",
       safeModeLimitReached:
