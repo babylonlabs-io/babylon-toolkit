@@ -1394,6 +1394,8 @@ export const COPY = {
         "BTCVault hashlock not found. The BTCVault may not support activation.",
       // Fallback when an activation fails with nothing readable to show.
       activationFailed: "Failed to activate BTCVault",
+      // Replaces calldata and the HTLC secret in an activation error.
+      redactedHex: "[HEX_REDACTED]",
       // Appended only when the revert was mined, which made the secret public.
       activationRevertedSecretPublic:
         "Because the transaction was mined, your HTLC secret is now public. Retry promptly, or use Withdraw on this screen, before the activation deadline.",
