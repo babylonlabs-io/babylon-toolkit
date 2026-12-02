@@ -69,6 +69,7 @@ import {
   ActivationNotPossibleError,
   ActivationPausedError,
   classifyActivationFailure,
+  ContractError,
   DepositorWalletMismatchError,
   isTerminalActivationError,
   isVaultRecordEmptyError,
@@ -78,6 +79,7 @@ import {
   type ActivationFailureKind,
   type DepositErrorContent,
 } from "@/utils/errors";
+import { chainMatchesFrame } from "@/utils/errors/causeChain";
 import { assertVaultCoreVersionSupported } from "@/utils/vaultCoreVersionSupport";
 
 import { getVaultFromChainWithGrace } from "../../clients/eth-contract/btc-vault-registry/query";
@@ -767,6 +769,7 @@ export function useVaultActions(): UseVaultActionsReturn {
     // capturing it as activation.reveal would report a failure for an
     // activation that succeeded.
     let expectedInterruption = false;
+    let revealStarted = false;
     let revealed = false;
     // Withdraw only: whether the PegIn was proven to have spent the HTLC.
     let peginSpendProven = false;
@@ -1140,6 +1143,7 @@ export function useVaultActions(): UseVaultActionsReturn {
       };
       let revealResult: TransactionResult;
       let minActivationGasAtSend: bigint | null = null;
+      revealStarted = true;
       if (redeemImmediately) {
         revealResult = await activateVaultWithSecretAndRedeem(revealArgs);
         // The escape hatch always emits the depositor's redeem log, so a
@@ -1260,27 +1264,90 @@ export function useVaultActions(): UseVaultActionsReturn {
       // through: its receipt is in hand and shows no redeem.
       const outcomeUnknown =
         sendOutcomeUnknown || err instanceof WithdrawUnconfirmedError;
+      const fallbackMessage = redeemImmediately
+        ? COPY.deposit.emergencyWithdraw.errors.withdrawFailed
+        : COPY.deposit.errors.activationFailed;
+      let errorMessage = err instanceof Error ? err.message : fallbackMessage;
+      // Built once when the reveal ran so both the displayed message and any
+      // preserved stack frames redact calldata and the validated hex secret.
+      const revealHex = revealStarted
+        ? new RegExp(
+            `(?:0x)?(?:[\\da-f]{65,}|${stripHexPrefix(secretHex)})`,
+            "gi",
+          )
+        : null;
+      const requestDump =
+        /(?:Request Arguments|Raw Call Arguments|Estimate Gas Arguments|Contract Call|Request body):/;
+      if (isVaultRecordEmptyError(err)) {
+        // Normalize the empty-record error so we don't leak the raw vault id
+        // into the UI, and don't claim the vault is gone when a lagging RPC
+        // node is the likelier cause.
+        errorMessage = COPY.deposit.errors.vaultRegistrationNotYetVisible.body;
+      } else if (revealHex) {
+        // Keep the message, public transaction hashes and viem's Details line.
+        // Remove request dumps, calldata and the validated hex secret.
+        const [summary] = errorMessage.split(requestDump, 1);
+        const [details] = (
+          /^Details: .*$/m.exec(errorMessage.slice(summary.length))?.[0] ?? ""
+        ).split(requestDump, 1);
+        errorMessage =
+          `${summary} ${details}`
+            .replace(revealHex, COPY.deposit.errors.redactedHex)
+            .trim() || fallbackMessage;
+      }
       if (
         !expectedInterruption &&
         !floorUnavailable &&
         !revealed &&
         !sendOutcomeUnknown
       ) {
-        captureFunnelFailure(TELEMETRY_STAGE.ACTIVATION_REVEAL, err, vaultId);
+        const safeError = !revealStarted
+          ? undefined
+          : err instanceof ContractError
+            ? new ContractError(errorMessage, err.code)
+            : err instanceof WithdrawUnconfirmedError
+              ? new WithdrawUnconfirmedError(errorMessage)
+              : new Error(errorMessage);
+        const tags: Record<string, string> = {};
+        if (safeError && err instanceof Error) {
+          safeError.name = err.name;
+          if (typeof err.stack === "string" && revealHex) {
+            const header = `${err.name}: ${err.message}`;
+            const rawStack = err.stack.startsWith(header)
+              ? err.stack.slice(header.length)
+              : err.stack;
+            const stackFrameLine =
+              /^(?:\s+at\s+.*(?::\d+|\((?:native|<anonymous>|unknown)\)|\[native code\])|[^:\n]*@(?:[a-z][a-z0-9+.-]*:\/.*:\d+|\/.*:\d+|\[native code\]|<anonymous>))/;
+            const frames = rawStack
+              .split("\n")
+              .filter((line) => stackFrameLine.test(line))
+              .map((line) =>
+                line.replace(revealHex, COPY.deposit.errors.redactedHex),
+              );
+            if (frames.length > 0) {
+              safeError.stack = `${safeError.name}: ${errorMessage}\n${frames.join("\n")}`;
+            }
+          }
+          // safeError has no cause, so the names in its cause chain are what
+          // keep distinct failures apart in Sentry.
+          const causeNames: string[] = [];
+          chainMatchesFrame(err.cause, (frame) => {
+            if (frame instanceof Error) causeNames.push(frame.name);
+            return false;
+          });
+          if (causeNames.length > 0) tags.revealCauses = causeNames.join(">");
+        }
+        const phase =
+          err instanceof ContractError ? err.context?.phase : undefined;
+        if (typeof phase === "string") tags.revealPhase = phase;
+        captureFunnelFailure(TELEMETRY_STAGE.ACTIVATION_REVEAL, err, vaultId, {
+          safeError,
+          tags,
+        });
       }
       // The reveal may have landed: show the vault's real status.
       if (outcomeUnknown) onRefetchActivities();
       if (mountedRef.current) {
-        const fallbackMessage = redeemImmediately
-          ? COPY.deposit.emergencyWithdraw.errors.withdrawFailed
-          : COPY.deposit.errors.activationFailed;
-        const rawMessage = err instanceof Error ? err.message : fallbackMessage;
-        // Normalize the empty-record error so we don't leak the raw vault id
-        // into the UI, and don't claim the vault is gone when a lagging RPC
-        // node is the likelier cause.
-        const errorMessage = isVaultRecordEmptyError(err)
-          ? COPY.deposit.errors.vaultRegistrationNotYetVisible.body
-          : rawMessage;
         setActivationError(
           appendActivationRevertNotice(
             err,

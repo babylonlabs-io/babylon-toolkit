@@ -12,7 +12,17 @@ import { OnChainBtcVaultStatus } from "@babylonlabs-io/ts-sdk/tbv/core/clients";
 import { UtxoNotAvailableError } from "@babylonlabs-io/ts-sdk/tbv/core/utils";
 import { useChainConnector } from "@babylonlabs-io/wallet-connector/btc-eth";
 import { act, renderHook } from "@testing-library/react";
-import type { Hex } from "viem";
+import {
+  BaseError,
+  CallExecutionError,
+  ContractFunctionExecutionError,
+  EstimateGasExecutionError,
+  HttpRequestError,
+  InternalRpcError,
+  RpcRequestError,
+  TransactionExecutionError,
+  type Hex,
+} from "viem";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getAccount, getWalletClient, switchChain } from "wagmi/actions";
 
@@ -43,11 +53,14 @@ import {
 } from "@/services/vault/vaultActivationService";
 import { utxosToExpectedRecord } from "@/services/vault/vaultPeginBroadcastService";
 import {
+  ACTIVATION_CHECK_UNSUPPORTED_REASON,
   BatchSiblingMismatchError,
   ContractError,
   DepositorBtcKeyMismatchError,
   DepositorWalletMismatchError,
   ErrorCode,
+  mapDepositErrorAfterRegistration,
+  mapViemErrorToContractError,
   PositionCapacityExceededError,
   PositionCapacityUnavailableError,
   SendOutcomeUnknownError,
@@ -2590,8 +2603,14 @@ describe("useVaultActions — handleActivation hashlock source", () => {
       hashlock: ON_CHAIN_HASHLOCK,
     });
     mockGetVaultRegistryReader.mockReturnValue(reader);
+    const hash = `0x${"a".repeat(64)}`;
     mockActivateVaultWithSecret.mockRejectedValue(
-      new Error("execution reverted: InvalidSecret"),
+      tagMinedRevert(
+        mapViemErrorToContractError(
+          new Error(COPY.common.transactionRevertedReasonUnavailable(hash)),
+          "vault activation",
+        ),
+      ),
     );
 
     const { result } = renderHook(() => useVaultActions());
@@ -2602,10 +2621,658 @@ describe("useVaultActions — handleActivation hashlock source", () => {
 
     expect(mockLoggerError).toHaveBeenCalledTimes(1);
     const [err, ctx] = mockLoggerError.mock.calls[0];
-    expect(err).toBeInstanceOf(Error);
+    expect(err).toBeInstanceOf(ContractError);
+    expect(err.code).toBe(ErrorCode.CONTRACT_REVERT);
+    expect(err.name).toBe("ContractError");
     expect(ctx.tags.funnelStage).toBe("activation.reveal");
     expect(ctx.tags.vaultId).toBe("0xva...ltId");
-    expect(result.current.activationError).toContain("execution reverted");
+    expect(result.current.activationError).toContain(
+      COPY.deposit.errors.activationRevertedSecretPublic,
+    );
+  });
+
+  it("tags a mined reveal revert with its reveal phase", async () => {
+    mockGetVaultRegistryReader.mockReturnValue(
+      readerReturning({
+        depositorSignedPeginTx: "0xdeadbeef",
+        hashlock: ON_CHAIN_HASHLOCK,
+      }),
+    );
+    mockActivateVaultWithSecret.mockRejectedValue(
+      tagMinedRevert(
+        mapViemErrorToContractError(
+          new Error(
+            COPY.common.transactionRevertedReasonUnavailable(
+              `0x${"a".repeat(64)}`,
+            ),
+          ),
+          "vault activation",
+        ),
+      ),
+    );
+
+    const { result } = renderHook(() => useVaultActions());
+    await act(async () => {
+      await result.current.handleActivation(baseActivationParams);
+    });
+
+    const [, ctx] = mockLoggerError.mock.calls[0];
+    expect(ctx.tags.revealPhase).toBe("mined-revert");
+  });
+
+  it("keeps a 64-hex transaction hash in a reveal error", async () => {
+    mockGetVaultRegistryReader.mockReturnValue(
+      readerReturning({
+        depositorSignedPeginTx: "0xdeadbeef",
+        hashlock: ON_CHAIN_HASHLOCK,
+      }),
+    );
+    const hash = `0x${"a".repeat(64)}`;
+    mockActivateVaultWithSecret.mockRejectedValue(
+      tagMinedRevert(
+        mapViemErrorToContractError(
+          new Error(COPY.common.transactionRevertedReasonUnavailable(hash)),
+          "vault activation",
+        ),
+      ),
+    );
+
+    const { result } = renderHook(() => useVaultActions());
+    await act(async () => {
+      await result.current.handleActivation(baseActivationParams);
+    });
+
+    expect(result.current.activationError).toContain(hash);
+  });
+
+  it("keeps the request arguments out of an activation error", async () => {
+    mockGetVaultRegistryReader.mockReturnValue(
+      readerReturning({ hashlock: ON_CHAIN_HASHLOCK }),
+    );
+    const secret = SECRET.slice(2);
+    const data = `0x12345678${secret}` as const;
+    const reason = "Execution reverted for an unknown reason";
+    mockActivateVaultWithSecret.mockRejectedValueOnce(
+      new TransactionExecutionError(
+        new BaseError(reason, { details: `Provider returned data:${data}` }),
+        { account: null, data },
+      ),
+    );
+
+    const { result } = renderHook(() => useVaultActions());
+    await act(async () => {
+      await result.current.handleActivation(baseActivationParams);
+    });
+
+    const message = result.current.activationError!;
+    const diagnostics = mapDepositErrorAfterRegistration(message).diagnostics!;
+    const [loggedError] = mockLoggerError.mock.calls[0];
+    for (const output of [message, diagnostics, loggedError.message]) {
+      expect(output.includes(reason)).toBe(true);
+      expect(output.includes("Details: Provider returned data:")).toBe(true);
+      expect(output.includes("Request Arguments")).toBe(false);
+      expect(output.includes("12345678")).toBe(false);
+      expect(output.includes(secret)).toBe(false);
+    }
+    expect(loggedError.name).toBe("TransactionExecutionError");
+    expect(loggedError.cause).toBeUndefined();
+  });
+
+  it("keeps the gas estimate arguments out of an activate-and-redeem error", async () => {
+    mockGetVaultRegistryReader.mockReturnValue(
+      readerReturning({
+        depositorSignedPeginTx: "0xdeadbeef",
+        hashlock: ON_CHAIN_HASHLOCK,
+      }),
+    );
+    const depositor = `0x${"d".repeat(40)}` as const;
+    const registry = `0x${"c".repeat(40)}` as const;
+    mockActivateVaultWithSecretAndRedeem.mockRejectedValueOnce(
+      mapViemErrorToContractError(
+        new ContractFunctionExecutionError(
+          new EstimateGasExecutionError(
+            new BaseError("Execution reverted for an unknown reason"),
+            {
+              account: { address: depositor, type: "json-rpc" },
+              to: registry,
+              data: `0x12345678${SECRET.slice(2)}`,
+            },
+          ),
+          {
+            abi: [],
+            functionName: "activateVaultWithSecretAndRedeem",
+            contractAddress: registry,
+          },
+        ),
+        "vault activate-and-redeem",
+      ),
+    );
+
+    const { result } = renderHook(() => useVaultActions());
+    await act(async () => {
+      await result.current.handleActivation({
+        ...baseActivationParams,
+        redeemImmediately: true,
+      });
+    });
+
+    const [loggedError] = mockLoggerError.mock.calls[0];
+    for (const output of [
+      result.current.activationError!,
+      loggedError.message,
+    ]) {
+      expect(output).toContain("Execution reverted for an unknown reason");
+      expect(output).not.toContain("Estimate Gas Arguments");
+      expect(output).not.toContain(depositor);
+    }
+  });
+
+  it("keeps the replayed call out of a mapped activation revert", async () => {
+    mockGetVaultRegistryReader.mockReturnValue(
+      readerReturning({ hashlock: ON_CHAIN_HASHLOCK }),
+    );
+    const secret = SECRET.slice(2);
+    const data = `0x12345678${secret}` as const;
+    const reason = "Execution reverted for an unknown reason";
+    mockActivateVaultWithSecret.mockRejectedValueOnce(
+      tagMinedRevert(
+        mapViemErrorToContractError(
+          new CallExecutionError(new BaseError(reason), {
+            data,
+            to: `0x${"c".repeat(40)}`,
+          }),
+          "vault activation",
+        ),
+      ),
+    );
+
+    const { result } = renderHook(() => useVaultActions());
+    await act(async () => {
+      await result.current.handleActivation(baseActivationParams);
+    });
+
+    const message = result.current.activationError!;
+    const diagnostics = mapDepositErrorAfterRegistration(message).diagnostics!;
+    const [loggedError] = mockLoggerError.mock.calls[0];
+    for (const output of [message, diagnostics, loggedError.message]) {
+      expect(output.includes(reason)).toBe(true);
+      expect(output.includes("Raw Call Arguments")).toBe(false);
+      expect(output.includes(secret)).toBe(false);
+    }
+    expect(loggedError.cause).toBeUndefined();
+  });
+
+  it("tags a reveal failure with the names of its cause chain", async () => {
+    mockGetVaultRegistryReader.mockReturnValue(
+      readerReturning({ hashlock: ON_CHAIN_HASHLOCK }),
+    );
+    mockActivateVaultWithSecret.mockRejectedValueOnce(
+      mapViemErrorToContractError(
+        new InternalRpcError(
+          new RpcRequestError({
+            body: { method: "eth_simulateV1" },
+            error: { code: -32603, message: "internal error" },
+            url: "https://rpc.example",
+          }),
+        ),
+        "vault activation",
+      ),
+    );
+
+    const { result } = renderHook(() => useVaultActions());
+    await act(async () => {
+      await result.current.handleActivation(baseActivationParams);
+    });
+
+    const [, ctx] = mockLoggerError.mock.calls[0];
+    expect(ctx.tags.revealCauses).toBe("InternalRpcError>RpcRequestError");
+  });
+
+  it("leaves out the cause tag for a reveal failure with no cause", async () => {
+    mockGetVaultRegistryReader.mockReturnValue(
+      readerReturning({ hashlock: ON_CHAIN_HASHLOCK }),
+    );
+    mockActivateVaultWithSecret.mockRejectedValueOnce(
+      new BaseError("Wallet request failed."),
+    );
+
+    const { result } = renderHook(() => useVaultActions());
+    await act(async () => {
+      await result.current.handleActivation(baseActivationParams);
+    });
+
+    const [, ctx] = mockLoggerError.mock.calls[0];
+    expect(ctx.tags).not.toHaveProperty("revealCauses");
+  });
+
+  it("keeps the request body out of an activate-and-redeem error", async () => {
+    mockGetVaultRegistryReader.mockReturnValue(
+      readerReturning({
+        depositorSignedPeginTx: "0xdeadbeef",
+        hashlock: ON_CHAIN_HASHLOCK,
+      }),
+    );
+    const secret = SECRET.slice(2);
+    const data = `0x12345678${secret}`;
+    const reason = "Execution reverted for an unknown reason";
+    mockActivateVaultWithSecretAndRedeem.mockRejectedValueOnce(
+      mapViemErrorToContractError(
+        new HttpRequestError({
+          body: {
+            method: "eth_sendRawTransaction",
+            params: [data],
+            note: "Details: leaked",
+          },
+          details: reason,
+          status: 500,
+          url: "http://localhost:8545",
+        }),
+        "vault activation",
+      ),
+    );
+
+    const { result } = renderHook(() => useVaultActions());
+    await act(async () => {
+      await result.current.handleActivation({
+        ...baseActivationParams,
+        redeemImmediately: true,
+      });
+    });
+
+    const message = result.current.activationError!;
+    const diagnostics = mapDepositErrorAfterRegistration(message).diagnostics!;
+    const [loggedError] = mockLoggerError.mock.calls[0];
+    for (const output of [message, diagnostics, loggedError.message]) {
+      expect(output.includes(reason)).toBe(true);
+      expect(output.includes("Request body")).toBe(false);
+      expect(output.includes("leaked")).toBe(false);
+      expect(output.includes(secret)).toBe(false);
+    }
+    expect(loggedError.cause).toBeUndefined();
+  });
+
+  it("removes a bare secret from a mapped contract call error", async () => {
+    mockGetVaultRegistryReader.mockReturnValue(
+      readerReturning({ hashlock: ON_CHAIN_HASHLOCK }),
+    );
+    const secret = SECRET.slice(2);
+    const reason = "The contract function reverted";
+    mockActivateVaultWithSecret.mockRejectedValueOnce(
+      mapViemErrorToContractError(
+        new ContractFunctionExecutionError(
+          new BaseError(reason, { details: `bad preimage ${SECRET}` }),
+          {
+            abi: [
+              {
+                type: "function",
+                name: "activateVaultWithSecret",
+                stateMutability: "nonpayable",
+                inputs: [
+                  { name: "vaultId", type: "bytes32" },
+                  { name: "secret", type: "bytes32" },
+                ],
+                outputs: [],
+              },
+            ],
+            functionName: "activateVaultWithSecret",
+            args: [`0x${"2".repeat(64)}`, SECRET],
+            contractAddress: `0x${"c".repeat(40)}`,
+          },
+        ),
+        "vault activation",
+      ),
+    );
+
+    const { result } = renderHook(() => useVaultActions());
+    await act(async () => {
+      await result.current.handleActivation(baseActivationParams);
+    });
+
+    const message = result.current.activationError!;
+    const diagnostics = mapDepositErrorAfterRegistration(message).diagnostics!;
+    const [loggedError] = mockLoggerError.mock.calls[0];
+    for (const output of [message, diagnostics, loggedError.message]) {
+      expect(output.includes(reason)).toBe(true);
+      expect(output.includes("Details: bad preimage")).toBe(true);
+      expect(output.includes("Contract Call")).toBe(false);
+      expect(output.includes(secret)).toBe(false);
+    }
+  });
+
+  it("keeps a request dump inside the Details line out of a reveal error", async () => {
+    mockGetVaultRegistryReader.mockReturnValue(
+      readerReturning({ hashlock: ON_CHAIN_HASHLOCK }),
+    );
+    mockActivateVaultWithSecret.mockRejectedValueOnce(
+      new BaseError("Wallet request failed.", {
+        details: `rejected. Request body: {"from":"0x${"1".repeat(40)}","gas":"0x493e0"}`,
+      }),
+    );
+
+    const { result } = renderHook(() => useVaultActions());
+    await act(async () => {
+      await result.current.handleActivation(baseActivationParams);
+    });
+
+    const message = result.current.activationError!;
+    const [loggedError] = mockLoggerError.mock.calls[0];
+    for (const output of [message, loggedError.message]) {
+      expect(output.includes("Details: rejected.")).toBe(true);
+      expect(output.split("Details:")).toHaveLength(2);
+      expect(output.includes("Request body")).toBe(false);
+    }
+  });
+
+  it("keeps a request dump in the Details line of a send error out of a reveal error", async () => {
+    mockGetVaultRegistryReader.mockReturnValue(
+      readerReturning({ hashlock: ON_CHAIN_HASHLOCK }),
+    );
+    mockActivateVaultWithSecret.mockRejectedValueOnce(
+      new TransactionExecutionError(
+        new BaseError("Wallet request failed.", {
+          details: `rejected. Request body: {"from":"0x${"1".repeat(40)}","gas":"0x493e0"}`,
+        }),
+        { account: null, data: "0x12345678" },
+      ),
+    );
+
+    const { result } = renderHook(() => useVaultActions());
+    await act(async () => {
+      await result.current.handleActivation(baseActivationParams);
+    });
+
+    const message = result.current.activationError!;
+    const [loggedError] = mockLoggerError.mock.calls[0];
+    for (const output of [message, loggedError.message]) {
+      expect(output.includes("Details: rejected.")).toBe(true);
+      expect(output.includes("Request Arguments")).toBe(false);
+      expect(output.includes("Request body")).toBe(false);
+    }
+  });
+
+  it("redacts every hex run in a reveal error, in any letter case", async () => {
+    mockGetVaultRegistryReader.mockReturnValue(
+      readerReturning({ hashlock: ON_CHAIN_HASHLOCK }),
+    );
+    mockActivateVaultWithSecret.mockRejectedValueOnce(
+      new Error(
+        `Execution reverted: 0x${"AB".repeat(40)}\n\nDetails: bad preimage ${SECRET}`,
+      ),
+    );
+
+    const { result } = renderHook(() => useVaultActions());
+    await act(async () => {
+      await result.current.handleActivation(baseActivationParams);
+    });
+
+    expect(result.current.activationError).toBe(
+      `Execution reverted: ${COPY.deposit.errors.redactedHex}\n\nDetails: bad preimage ${COPY.deposit.errors.redactedHex}`,
+    );
+  });
+
+  it("shows the activation fallback when nothing is left of a reveal error", async () => {
+    mockGetVaultRegistryReader.mockReturnValue(
+      readerReturning({ hashlock: ON_CHAIN_HASHLOCK }),
+    );
+    mockActivateVaultWithSecret.mockRejectedValueOnce(
+      new Error(`Request Arguments:\n  data: 0x12345678${SECRET.slice(2)}`),
+    );
+
+    const { result } = renderHook(() => useVaultActions());
+    await act(async () => {
+      await result.current.handleActivation(baseActivationParams);
+    });
+
+    expect(result.current.activationError).toBe(
+      COPY.deposit.errors.activationFailed,
+    );
+  });
+
+  it("shows the withdraw fallback when nothing is left of an activate-and-redeem error", async () => {
+    mockGetVaultRegistryReader.mockReturnValue(
+      readerReturning({
+        depositorSignedPeginTx: "0xdeadbeef",
+        hashlock: ON_CHAIN_HASHLOCK,
+      }),
+    );
+    mockActivateVaultWithSecretAndRedeem.mockRejectedValueOnce(
+      new Error(`Request Arguments:\n  data: 0x12345678${SECRET.slice(2)}`),
+    );
+
+    const { result } = renderHook(() => useVaultActions());
+    await act(async () => {
+      await result.current.handleActivation({
+        ...baseActivationParams,
+        redeemImmediately: true,
+      });
+    });
+
+    expect(result.current.activationError).toBe(
+      COPY.deposit.emergencyWithdraw.errors.withdrawFailed,
+    );
+  });
+
+  it("leaves an error raised before the reveal unchanged", async () => {
+    mockGetVaultRegistryReader.mockReturnValue(
+      readerReturning({ hashlock: ON_CHAIN_HASHLOCK }),
+    );
+    const switchError = new Error(
+      'Wallet refused the switch.\n\nRequest body: {"method":"wallet_switchEthereumChain"}',
+    );
+    vi.mocked(switchChain).mockRejectedValueOnce(switchError);
+
+    const { result } = renderHook(() => useVaultActions());
+    await act(async () => {
+      await result.current.handleActivation(baseActivationParams);
+    });
+
+    expect(mockActivateVaultWithSecret).not.toHaveBeenCalled();
+    expect(result.current.activationError).toBe(switchError.message);
+    expect(mockLoggerError.mock.calls[0][0]).toBe(switchError);
+  });
+
+  it("keeps the terminal message for an RPC that cannot check activation", async () => {
+    mockGetVaultRegistryReader.mockReturnValue(
+      readerReturning({ hashlock: ON_CHAIN_HASHLOCK }),
+    );
+    const message = COPY.deposit.errors.activationCheckUnsupported;
+    mockActivateVaultWithSecret.mockRejectedValueOnce(
+      new ContractError(
+        message,
+        ErrorCode.NETWORK_ERROR,
+        undefined,
+        ACTIVATION_CHECK_UNSUPPORTED_REASON,
+        {
+          cause: new RpcRequestError({
+            body: { method: "eth_simulateV1" },
+            error: { code: -32601, message: "Method not found" },
+            url: "http://localhost:8545",
+          }),
+        },
+      ),
+    );
+
+    const { result } = renderHook(() => useVaultActions());
+    await act(async () => {
+      await result.current.handleActivation(baseActivationParams);
+    });
+
+    expect(result.current.activationError).toBe(message);
+    expect(result.current.activationErrorTerminal).toBe(true);
+  });
+
+  it("keeps the original V8 stack frames on a sanitised reveal error without leaking raw args or the secret", async () => {
+    mockGetVaultRegistryReader.mockReturnValue(
+      readerReturning({ hashlock: ON_CHAIN_HASHLOCK }),
+    );
+    const secret = SECRET.slice(2);
+    const data = `0x12345678${secret}` as const;
+    const rawError = new TransactionExecutionError(
+      new BaseError("Execution reverted for an unknown reason", {
+        details: `Provider returned data:${data}`,
+      }),
+      { account: null, data },
+    );
+    rawError.stack = [
+      `${rawError.name}: ${rawError.message}`,
+      `    at sendTransaction (https://app.example/viem.js:123:45)`,
+      `    at activateVaultWithSecret (https://app.example/vaultActivationService.ts:88:12?s=${secret})`,
+    ].join("\n");
+    mockActivateVaultWithSecret.mockRejectedValueOnce(rawError);
+
+    const { result } = renderHook(() => useVaultActions());
+    await act(async () => {
+      await result.current.handleActivation(baseActivationParams);
+    });
+
+    const [loggedError] = mockLoggerError.mock.calls[0];
+    expect(loggedError.name).toBe("TransactionExecutionError");
+    expect(loggedError.cause).toBeUndefined();
+    expect(loggedError.stack).toContain(
+      "at sendTransaction (https://app.example/viem.js:123:45)",
+    );
+    expect(loggedError.stack).toContain(
+      `at activateVaultWithSecret (https://app.example/vaultActivationService.ts:88:12?s=${COPY.deposit.errors.redactedHex})`,
+    );
+    expect(loggedError.stack).not.toContain("Request Arguments");
+    expect(loggedError.stack).not.toContain(secret);
+    expect(loggedError.stack).not.toContain("12345678");
+  });
+
+  it("keeps original Gecko/Safari stack frames on a sanitised ContractError without leaking the secret", async () => {
+    mockGetVaultRegistryReader.mockReturnValue(
+      readerReturning({ hashlock: ON_CHAIN_HASHLOCK }),
+    );
+    const secret = SECRET.slice(2);
+    const mapped = mapViemErrorToContractError(
+      new CallExecutionError(new BaseError("Execution reverted"), {
+        data: `0x12345678${secret}`,
+        to: `0x${"c".repeat(40)}`,
+      }),
+      "vault activation",
+    );
+    mapped.stack = [
+      `mapViemErrorToContractError@https://app.example/errors.js:42:10`,
+      `async*activateVaultWithSecret@https://app.example/vaultActivationService.ts:88:12`,
+    ].join("\n");
+    mockActivateVaultWithSecret.mockRejectedValueOnce(mapped);
+
+    const { result } = renderHook(() => useVaultActions());
+    await act(async () => {
+      await result.current.handleActivation(baseActivationParams);
+    });
+
+    const [loggedError] = mockLoggerError.mock.calls[0];
+    expect(loggedError).toBeInstanceOf(ContractError);
+    expect(loggedError.code).toBe(mapped.code);
+    expect(loggedError.cause).toBeUndefined();
+    expect(loggedError.stack).toContain(
+      "mapViemErrorToContractError@https://app.example/errors.js:42:10",
+    );
+    expect(loggedError.stack).toContain(
+      "async*activateVaultWithSecret@https://app.example/vaultActivationService.ts:88:12",
+    );
+    expect(loggedError.stack).not.toContain("Raw Call Arguments");
+    expect(loggedError.stack).not.toContain(secret);
+  });
+
+  it("does not repeat a frame-like message line among the logged frames", async () => {
+    mockGetVaultRegistryReader.mockReturnValue(
+      readerReturning({ hashlock: ON_CHAIN_HASHLOCK }),
+    );
+    const rawError = new Error(
+      "Execution reverted\nquery@https://rpc.example/v1:1:2",
+    );
+    rawError.stack = [
+      `Error: ${rawError.message}`,
+      "    at sendTransaction (https://app.example/viem.js:123:45)",
+    ].join("\n");
+    mockActivateVaultWithSecret.mockRejectedValueOnce(rawError);
+
+    const { result } = renderHook(() => useVaultActions());
+    await act(async () => {
+      await result.current.handleActivation(baseActivationParams);
+    });
+
+    const [loggedError] = mockLoggerError.mock.calls[0];
+    expect(loggedError.stack).toBe(
+      [
+        "Error: Execution reverted\nquery@https://rpc.example/v1:1:2",
+        "    at sendTransaction (https://app.example/viem.js:123:45)",
+      ].join("\n"),
+    );
+  });
+
+  it("keeps the catch-site stack when no original frame can be read", async () => {
+    mockGetVaultRegistryReader.mockReturnValue(
+      readerReturning({ hashlock: ON_CHAIN_HASHLOCK }),
+    );
+    const rawError = new Error("Execution reverted");
+    rawError.stack = "Error: Execution reverted\nnot a stack frame";
+    mockActivateVaultWithSecret.mockRejectedValueOnce(rawError);
+
+    const { result } = renderHook(() => useVaultActions());
+    await act(async () => {
+      await result.current.handleActivation(baseActivationParams);
+    });
+
+    const [loggedError] = mockLoggerError.mock.calls[0];
+    expect(loggedError.stack).not.toContain("not a stack frame");
+    expect(loggedError.stack).toMatch(/\n\s+at /);
+  });
+
+  it("keeps each supported V8 and Gecko frame form in the logged stack", async () => {
+    mockGetVaultRegistryReader.mockReturnValue(
+      readerReturning({ hashlock: ON_CHAIN_HASHLOCK }),
+    );
+    const frames = [
+      "    at sendTransaction (https://app.example/viem.js:123:45)",
+      "    at Array.map (native)",
+      "    at new Promise (<anonymous>)",
+      "    at run (unknown)",
+      "    at Array.forEach ([native code])",
+      "send@https://app.example/viem.js:1:2",
+      "write@/assets/vault.js:3:4",
+      "forEach@[native code]",
+      "eval@<anonymous>",
+    ];
+    const rawError = new Error("Execution reverted");
+    rawError.stack = ["Error: Execution reverted", ...frames].join("\n");
+    mockActivateVaultWithSecret.mockRejectedValueOnce(rawError);
+
+    const { result } = renderHook(() => useVaultActions());
+    await act(async () => {
+      await result.current.handleActivation(baseActivationParams);
+    });
+
+    const [loggedError] = mockLoggerError.mock.calls[0];
+    expect(loggedError.stack).toBe(
+      ["Error: Execution reverted", ...frames].join("\n"),
+    );
+  });
+
+  it("logs a plain Error with the withdraw fallback when an activate-and-redeem reveal rejects with a non-Error", async () => {
+    mockGetVaultRegistryReader.mockReturnValue(
+      readerReturning({
+        depositorSignedPeginTx: "0xdeadbeef",
+        hashlock: ON_CHAIN_HASHLOCK,
+      }),
+    );
+    mockActivateVaultWithSecretAndRedeem.mockRejectedValueOnce("non-error");
+
+    const { result } = renderHook(() => useVaultActions());
+    await act(async () => {
+      await result.current.handleActivation({
+        ...baseActivationParams,
+        redeemImmediately: true,
+      });
+    });
+
+    const [loggedError] = mockLoggerError.mock.calls[0];
+    expect(loggedError.constructor).toBe(Error);
+    expect(loggedError.message).toBe(
+      COPY.deposit.emergencyWithdraw.errors.withdrawFailed,
+    );
   });
 
   it("does not capture a reveal the wallet may have broadcast as a failure, and refetches the activities", async () => {
@@ -2694,7 +3361,9 @@ describe("useVaultActions — handleActivation hashlock source", () => {
     });
 
     expect(mockLoggerError).not.toHaveBeenCalled();
-    expect(result.current.activationError).not.toBeNull();
+    expect(
+      mapDepositErrorAfterRegistration(result.current.activationError),
+    ).toEqual(COPY.deposit.errors.signingRejected);
   });
 
   // A pause is operator action hitting every depositor at once — capturing it
