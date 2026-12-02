@@ -28,7 +28,7 @@ import {
  *    Uses the collateral factor, matching `calculate.ts`, NOT the SDK's
  *    liquidation-threshold HF.
  *  - fairness payment in wBTC: USD payment divided by the estimate's BTC price
- *    — the price that event is seized at, not the simulated price, since the
+ *    — that event's estimate price, not the simulated price, since the
  *    fairness payment is a property of that liquidation, not of wherever the
  *    simulator currently sits.
  */
