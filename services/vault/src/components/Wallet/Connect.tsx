@@ -17,6 +17,7 @@ import { useMemo } from "react";
 import { useAddressScreening } from "@/context/addressScreening";
 import { useGeoFencing } from "@/context/geofencing";
 import { COPY } from "@/copy";
+import { useBtcAction } from "@/hooks/useBtcAction";
 import { useBtcWalletUnlock } from "@/hooks/useBtcWalletUnlock";
 import { useUTXOs } from "@/hooks/useUTXOs";
 
@@ -56,6 +57,9 @@ export const Connect: React.FC<ConnectProps> = ({
   const { unlock: handleUnlock, isUnlocking } = useBtcWalletUnlock(
     "Wallet unlock from navbar",
   );
+  // Opens the dialog on the Bitcoin wallet list, or the desktop-only screen
+  // on a phone with no Bitcoin signer, where the Bitcoin chain is hidden.
+  const { requireBtcWallet } = useBtcAction();
   const { selectedWallets } = useWidgetState();
   const btcConnector = useChainConnector("BTC");
   const ethConnector = useChainConnector("ETH");
@@ -109,9 +113,11 @@ export const Connect: React.FC<ConnectProps> = ({
   // Address-blocked users still need the menu to disconnect and try a different wallet.
   if (canShowWalletMenu) {
     const ConnectedWalletMenu = btcConnected ? BtcEthWalletMenu : WalletMenu;
-    // A locked BTC wallet keeps the menu (the Ethereum session stays usable),
-    // so the unlock entry lives inside the menu.
-    const unlockAction = btcLocked
+    // The Ethereum session stays usable without a working Bitcoin wallet, so
+    // the way back to Bitcoin lives inside the menu: unlock for a locked
+    // wallet, connect for a missing one. Only a connected wallet can be
+    // locked, so at most one of the two applies.
+    const bitcoinAction = btcLocked
       ? {
           label: isUnlocking
             ? COPY.wallet.locked.unlocking
@@ -119,7 +125,15 @@ export const Connect: React.FC<ConnectProps> = ({
           onClick: handleUnlock,
           "data-testid": "wallet-menu-unlock",
         }
-      : undefined;
+      : !btcConnected
+        ? {
+            label: COPY.wallet.btcAction.connect,
+            onClick: requireBtcWallet,
+            // Used by e2e/wallet-menu-bitcoin-reconnect.spec.ts and
+            // e2e/phone-journey.spec.ts.
+            "data-testid": "wallet-menu-connect-btc",
+          }
+        : undefined;
     return (
       <div className="flex flex-row items-center gap-4">
         <ConnectedWalletMenu
@@ -168,7 +182,7 @@ export const Connect: React.FC<ConnectProps> = ({
           btcCoinSymbol="BTC"
           ethCoinSymbol="ETH"
           onDisconnect={disconnect}
-          connectAction={unlockAction}
+          connectAction={bitcoinAction}
           mobileMode="popover"
         />
       </div>

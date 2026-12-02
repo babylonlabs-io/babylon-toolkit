@@ -143,8 +143,10 @@ that reaches a signature.
   VP. Downloaded to the user's disk; never transmitted anywhere by this app.
 - **CI credentials** — `SENTRY_AUTH_TOKEN`, the AWS OIDC roles assumed by
   `.github/workflows/service-release-vault.yml` (the shared `gha-s3-frontend-push` of each AWS
-  account, and `gha-s3-frontend-push-real-money-devnet`, reserved for `vault-real-money-devnet`, a
-  test environment on Bitcoin and Ethereum mainnet where testers sign real BTC), and the npm
+  account, `gha-s3-frontend-push-real-money-devnet`, reserved for `vault-real-money-devnet`, a
+  test environment on Bitcoin and Ethereum mainnet where testers sign real BTC, and
+  `gha-s3-frontend-push-vault-mainnet` in the prod account, which publishes the mainnet bundle
+  and is assumable only from `vault/v*` tag runs in the `vault-mainnet` environment), and the npm
   publish identity used by `package-release.yml`. Compromise of an AWS role means arbitrary
   JavaScript served to every vault user of the environments that role publishes for; compromise of
   the npm identity means arbitrary code in every downstream consumer.
@@ -1172,9 +1174,10 @@ roles have different review requirements. Satisfy both.
   `required_approving_review_count: 2` — CODEOWNERS alone cannot express it, as the comment in
   `.github/CODEOWNERS` notes. Verify that ruleset exists; the file cannot.
 - `service-release-vault.yml` assumes an AWS role via OIDC per environment and writes the built
-  bundle to S3. Note `continue-on-error` is set for the `prod: true` environment (`vault-testnet-3`)
-  in multi-env runs so a prod OIDC failure cannot block devnet — deliberate, and
-  worth knowing when reading a green run.
+  bundle to S3. Note `continue-on-error` is set for `prod: true` environments in multi-env runs
+  off `main`, `release/v1.x` and tags, so a prod OIDC failure cannot block devnet — deliberate, and
+  worth knowing when reading a green run. In practice that is `vault-testnet-3`: `vault-mainnet`
+  runs only on tags, where it never applies.
   `vault-real-money-devnet` builds the `real-money-devnet` profile (`expected_kind` `production`)
   and publishes with its own role, which trusts this workflow on `refs/heads/main` alone; the
   shared role is denied on that environment's build and checksum prefixes. Off `main` its leg is
@@ -1185,10 +1188,45 @@ roles have different review requirements. Satisfy both.
   where its own publish role can write a newer version under the same key. That bucket is
   versioned with Object Lock, so an earlier version is kept, but a plain read returns the newest
   and no integrity checker watches this environment.
+  `vault-mainnet` builds the `mainnet` profile (`expected_kind` `production`) and publishes with
+  its own role in the prod account, which trusts this workflow only on `refs/tags/vault/v*` in the
+  `vault-mainnet` environment and may only put objects under `vault/vault-mainnet/` in the build
+  and checksum buckets; the shared roles are denied on those prefixes. That trust covers any
+  `vault/v*` tag run, `-rc` tags included, with whatever this file says at the tagged commit, so
+  the boundary is who may create `vault/v*` tags (the tag rulesets) plus the environment's
+  required reviewers. The `setup` job keeping the leg only for a pushed final `vault/vX.Y.Z` tag
+  (the pattern the deploy repository accepts for `vault-mainnet`) is defence in depth; a branch
+  push, an `-rc` tag or an all-environment dispatch leaves it out (a notice names it), and it is
+  not a dispatch choice.
+  Before the build, every production-kind leg (`vault-real-money-devnet` and `vault-mainnet`)
+  fails when the utils API, mempool, ordinals API, canonical, Reown or bucket variable is empty,
+  when the mempool, utils API or ordinals API base is not an https URL with a host and free of
+  `signet`/`testnet`, when any of those or the canonical origin does not parse as a URL (Node's
+  `URL` on the runner) or carries credentials, a query or a fragment, when the ordinals API base
+  ends with a slash (the app appends its path to the value as written), when the canonical
+  origin is a testnet host, or when `NEXT_PUBLIC_ETH_RPC_URL` is set to anything but such an
+  https URL free of `sepolia`/`holesky`/`hoodi`/`testnet`. A utils API value the app's own
+  parser would drop turns address screening off, which is why the parse is checked here; the
+  name match is a typo guard, not proof of the chain. `vault-mainnet` must leave
+  `NEXT_PUBLIC_ETH_RPC_URL` unset, so its contract reads use the profile's RPC. It also pins
+  its canonical origin to `https://tbv.babylonlabs.io` and both
+  `NEXT_PUBLIC_TBV_UTILS_API` and `NEXT_PUBLIC_TBV_ORDINALS_API_URL` to exactly
+  `https://utils-api.mainnet.babylonlabs.io`, and its mempool API to exactly
+  `https://mempool.babylonlabs.io`, so a value copied from another environment fails. The
+  ordinals API is the only inscription check for a wallet that keeps no inscription
+  index or whose own lookup fails or times out; without it those UTXOs would be treated as
+  inscription-free. The app still treats every UTXO as available while that API errors;
+  submission waits while it loads (`useUTXOs.ts`).
+  Re-running a tag run rebuilds with the environment's variables at that time and overwrites the
+  same object keys; the buckets keep earlier versions, but the deploy reads the newest. The leg
+  uploads checksums with the same role, has no immutable per-sha release manifest, and no
+  integrity checker watches it yet.
   Each matrix entry names the profile it builds (`network`) and its `expected_kind`; the job
   checks the profile before the build and the bundle after it (see "Environment
   configuration"). Rollback is republishing the previous sha's tarball from the per-sha S3
-  prefix via the deploy repository; nothing in this workflow is mutable per sha.
+  prefix via the deploy repository, except for `vault-mainnet`, which the deploy repository
+  deploys only from a final `vault/vX.Y.Z` tag, so its rollback is the deploy repository's
+  snapshot rollback or redeploying the previous final tag.
 - `claude-md-drift.yml` checks the hand-maintained critical-path inventory weekly, records paths that
   no longer exist, and reports them to a tracker issue. Paths registered ahead of their code sit in a
   `pending` list that is exempt from the existence check and reported separately once the files land.
@@ -1319,7 +1357,7 @@ only repository-local safeguards.
 | Aave writes         | C/E       | The wallet rejects a borrow or repay as "nonce too low" after that same transaction was broadcast and mined (it retried a broadcast whose answer it lost), while the app's RPC and the wallet's count both still show the account as before the send, and the app sends the call again | Unintended extra debt, or a repay paid twice | A stale-nonce rejection is sent again only when the node's text names the rejected nonce and that nonce is below the account's count the app RPC served before the wallet was asked to sign, so an earlier transaction used it; a count that moved meanwhile still refuses. Without that proof, for the first send or its one retry (a rejection that names no nonce, or one not yet used, or a count the app RPC could not serve before the send), the form says the transaction may have gone through and re-reads the position, instead of calling it a failure the user would retry. Each attempt submits through a client that lets the wallet take one submission, so viem cannot send the call again as `wallet_sendTransaction` after a -32000 refusal, before this check sees it. **Residual:** with no hash to wait on, the Aave lock is released at once, so a second borrow or repay the user sends before the position shows the first is held back only by the fail-open `pending` vs `latest` check; the proof trusts the app RPC not to report a count above the chain's and the wallet not to misreport the refused nonce; a reorg of the block that count came from; wallets whose nodes name no nonce (Nethermind, Erigon, Besu) lose the automatic retry | `walletNonce.test.ts`, `rejectedNonce.test.ts`, `walletSubmission.test.ts`, E2E `--inject-nonce-too-low` |
 | Activation          | C/E       | The wallet rejects a vault activation, an expired-vault redeem or an emergency withdraw as "nonce too low" after broadcasting it, and the user sends it again | Gas spent on a duplicate that reverts | The same retry proof as the Aave writes row. Without it, the screen shows a status-unknown warning with no Retry, does not record a failure, and refreshes the vault status; a duplicate reverts on chain, because each call requires the status the first one changes. **Residual:** closing and reopening the screen starts a fresh attempt (the resume screen starts it on open), which reverts if the first transaction is still pending; the proof trusts the app RPC not to report a count above the chain's and the wallet not to misreport the refused nonce, and a fooled proof makes the app send a duplicate that reverts | `useVaultActions.test.ts`, `useClaimExpiredVault.test.tsx`, `ResumeDepositContent.test.tsx`, `ClaimExpiredVaultConfirmContent.test.tsx`, `EmergencyWithdrawConfirmContent.test.tsx` |
 | Config              | G         | Wrong `contracts.btcVaultRegistry` points the app at attacker contracts   | **User fund loss**                                                      | Reviewed profile diff + the matrix `expected_kind` check + the post-build bundle check; blocking modal on failure — but a _valid wrong address_ passes                           | deployment review                                                 |
-| Screening           | G         | Typo'd or unset `NEXT_PUBLIC_TBV_UTILS_API` disables screening silently           | Compliance bypass                                                       | **Known gap** — `parseOptionalUrl` warns and returns `undefined`; `verifyAddress` then allows all               | add a production startup gate                                     |
+| Screening           | G         | Typo'd or unset `NEXT_PUBLIC_TBV_UTILS_API` disables screening silently           | Compliance bypass                                                       | `production`-kind release legs refuse an empty or unparseable value before the build. **Known gap** on every other leg and at runtime — `parseOptionalUrl` warns and returns `undefined`; `verifyAddress` then allows all | add a production startup gate                                     |
 | Screening           | —         | User edits the `localStorage` verdict or the bundle                               | Compliance bypass                                                       | None possible client-side — documented as advisory, enforcement belongs server/contract-side                    | —                                                                 |
 | Local storage       | D         | Tampered entry throws in `normalizeTransactionId` and wipes all pending deposits  | Availability, loss of resume state                                      | `hasValidSecurityFields` strict shape validation                                                                | `peginStorage.test.ts`                                            |
 | Delivery            | D         | Attacker with S3/CDN write serves modified `index.html`                           | **Total compromise — arbitrary code with the user's wallet connected**  | OIDC-scoped role; SHA manifests per release; SRI protects assets but not `index.html`                           | deployment review                                                 |

@@ -1,8 +1,8 @@
 /**
  * The phone journey: one walk through the app on a phone, with one
- * `test.step` per mobile ticket. #2581 is the first step; later tickets add
- * theirs. Runs on the phone projects only (see `PHONE_ONLY_SPECS` in
- * playwright.config.ts).
+ * `test.step` per phone behaviour, titled with its ticket when it has one
+ * (#2581 is the first step). Runs on the phone projects only (see
+ * `PHONE_ONLY_SPECS` in playwright.config.ts).
  */
 
 import { expect, test } from "@playwright/test";
@@ -91,6 +91,23 @@ test.describe("Phone journey", () => {
       await expect(desktopDialog).toBeHidden();
       expect(newPages).toBe(0);
       expect(page.url()).toBe(url);
+    });
+
+    await test.step("the wallet menu's Bitcoin offer sends the phone user to desktop", async () => {
+      await page.getByTestId("wallet-menu-trigger").tap();
+      await page.getByTestId("wallet-menu-connect-btc").tap();
+
+      const desktopDialog = page.getByTestId("continue-on-desktop-dialog");
+      await expect(desktopDialog).toBeVisible();
+      await expect(
+        page.getByRole("heading", {
+          name: BTC_WALLET_LIST_HEADING,
+          exact: true,
+        }),
+      ).toHaveCount(0);
+
+      await page.getByTestId("continue-on-desktop-back").tap();
+      await expect(desktopDialog).toBeHidden();
     });
 
     assertRecordingCovered(backend, "Phone journey", REQUIRED_BOUNDARIES);
