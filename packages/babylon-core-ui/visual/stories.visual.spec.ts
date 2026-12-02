@@ -152,9 +152,10 @@ test.beforeAll(async () => {
   // both never enters the diff's name set at all and the run reports clean.
   //
   // Written per side at collection time, not derived at diff time: both sides
-  // build Storybook to the same `storybook-static/` path, so by the time the
-  // diff runs the candidate's `index.json` has been overwritten by the
-  // baseline's and the expected set is no longer recoverable.
+  // build Storybook to the same `storybook-static/` path, so the baseline's
+  // build overwrites the candidate's `index.json`, and the diff runs in a
+  // later job that has no Storybook build at all. The expected set is not
+  // recoverable there.
   //
   // `workers: 2` means this hook runs once per worker. Each writes its own
   // file and renames it onto the shared name - the content is identical either
