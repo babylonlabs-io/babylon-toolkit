@@ -228,6 +228,17 @@ describe("connect-time errors the user must see in the dialog", () => {
     expect(harness.displayChains).not.toHaveBeenCalled();
   });
 
+  it("shows the request-pending message instead of returning to chain selection", async () => {
+    const message =
+      "Unisat Wallet already has another request open. Finish or close it in the Unisat window, then try again.";
+    await fireError(new WalletError({ code: ERROR_CODES.APPROVAL_PENDING, message, wallet: "Unisat" }));
+
+    expect(harness.displayError).toHaveBeenCalledWith(
+      expect.objectContaining({ title: "Wallet Request Pending", description: message }),
+    );
+    expect(harness.displayChains).not.toHaveBeenCalled();
+  });
+
   it("keeps the update title for an outdated wallet", async () => {
     await fireError(
       new WalletError({ code: ERROR_CODES.INCOMPATIBLE_WALLET_VERSION, message: "Too old", wallet: "Unisat" }),

@@ -145,13 +145,16 @@ export function Borrow() {
   // You can't borrow more than the reserve holds or than the hub's borrow limit
   // leaves, so cap the collateral-based max by both (less a safety margin) when
   // known. Additive: a loading or failed read skips its cap, so a best-effort
-  // display read can never block an otherwise-fundable borrow.
+  // display read can never block an otherwise-fundable borrow. The result is
+  // rounded down to the token's precision, the same limit the amount box
+  // applies to typing.
   const { max: effectiveMaxBorrowAmount, limitedBy } = getBorrowLimit(
     maxBorrowAmount,
     reserveLiquidity == null
       ? Infinity
       : reserveLiquidity.availableLiquidity * MAX_BORROWABLE_FRACTION,
     drawHeadroom == null ? Infinity : drawHeadroom * MAX_BORROWABLE_FRACTION,
+    tokenIdentity.decimals,
   );
 
   // A hub that would reject this borrow: the reserve's own hub halted or
@@ -332,7 +335,8 @@ export function Borrow() {
   // A single status callout, rendered once below the action button. Highest
   // priority first: why borrowing is unavailable (so it matches the button),
   // then a current input/validation error (hidden while a borrow is in flight:
-  // the position refreshes before the amount clears, so the verdict is stale),
+  // the position can refresh before the amount clears, so the verdict is
+  // stale),
   // then the last failed transaction or the last outcome that is not a
   // failure, then the standing warnings.
   const statusCallout: {
@@ -403,6 +407,7 @@ export function Borrow() {
             onAmountChange={(e) =>
               handleAmountChange(parseFloat(e.target.value) || 0)
             }
+            maxDecimals={displayDecimals}
             sliderValue={borrowAmount}
             sliderMin={0}
             sliderMax={sliderTrackMax}

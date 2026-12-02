@@ -8,11 +8,11 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
-# The floor. The capture job below runs the PR's own dependency tree - pnpm
-# lifecycle scripts, Storybook plugins, a browser - so it gets read and
-# nothing else. The write-capable token lives in the `publish` job, which
-# runs none of that. See the note on that job for what the split does and
-# does not defend against.
+# The floor. The `capture` and `visual` jobs below run the PR's own
+# dependency tree - pnpm lifecycle scripts, Storybook plugins, a browser -
+# so they get read and nothing else. The write-capable token lives in the
+# `publish` job, which runs none of that. See the note on that job for what
+# the split does and does not defend against.
 permissions:
   contents: read
 
@@ -39,6 +39,9 @@ env:
   # rank order lose its reservation - silently, and that surface is the one
   # just added. Raise the cap in the same change, or the guarantee this list
   # is supposed to carry quietly stops holding.
+  #
+  # It also needs its own job in the `capture` matrix below. A surface with
+  # no capture job is reported as missing, never as clean.
   VISUAL_SURFACES: vault storybook
 
   # How much of the head sha names the published image directory. The sha is
@@ -69,20 +72,18 @@ env:
 # build. Promote it to blocking (add --fail-on-change to the diff step)
 # once its noise floor is proven on real PRs.
 jobs:
-  visual:
-    # ubuntu-24.04, not ubuntu-latest: Playwright 1.56.1 has no Chromium build
-    # for Ubuntu 26.04, which the latest label resolves to since October 2026.
+  # Resolves the baseline ONCE for the whole run. Every capture job checks
+  # out this commit, so all shards compare against the same baseline even if
+  # main moves while some of them wait for a runner, and a re-run of a
+  # failed shard keeps it: a job that is not re-run keeps its outputs.
+  refs:
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 5
 
     outputs:
+      merge_base: ${{ steps.refs.outputs.merge_base }}
+      head_sha: ${{ steps.refs.outputs.head_sha }}
       report_sha: ${{ steps.refs.outputs.report_sha }}
-      changed_count: ${{ steps.diff.outputs.changed_count }}
-      compared_surfaces: ${{ steps.diff.outputs.compared_surfaces }}
-      missing_surfaces: ${{ steps.diff.outputs.missing_surfaces }}
-      incomplete_surfaces: ${{ steps.diff.outputs.incomplete_surfaces }}
-      diff_outcome: ${{ steps.diff.outcome }}
-      embed_outcome: ${{ steps.embed.outcome }}
 
     steps:
       - name: Checkout code
@@ -111,14 +112,58 @@ jobs:
           # attributing other people's UI changes to this PR.
           MERGE_BASE="$(git merge-base "origin/${BASE_REF}" HEAD)"
           echo "merge_base=${MERGE_BASE}" >> "$GITHUB_OUTPUT"
-          # Checked back out after the baseline capture. This is the merge
-          # commit, which is what must be restored to leave the tree as found.
+          # The merge commit: what the candidate side captures, and the
+          # candidate ref the diff report names.
           echo "head_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
           # Reported to humans instead of head_sha: the merge commit appears
           # in none of the PR's own commits, so citing it sends readers
           # looking for a SHA they will never find in the branch.
           echo "report_sha=${{ github.event.pull_request.head.sha }}" >> "$GITHUB_OUTPUT"
           echo "Baseline will be computed from ${MERGE_BASE}"
+
+  # One job per surface, and the vault split into shards, all in parallel.
+  # Each job captures its part on BOTH sides on its own runner, so every
+  # pair of screens the diff compares still comes from one machine. The
+  # vault capture is most of the run time and it splits cleanly: the
+  # expected-screens manifest each spec writes lists the WHOLE surface, so
+  # a shard that never arrives shows up as absent screens, not as a
+  # smaller clean run.
+  capture:
+    needs: refs
+    # ubuntu-24.04, not ubuntu-latest: Playwright 1.56.1 has no Chromium build
+    # for Ubuntu 26.04, which the latest label resolves to since October 2026.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+
+    strategy:
+      # One shard failing must not cancel the others. The `visual` job
+      # reports what did not arrive as missing or incomplete.
+      fail-fast: false
+      matrix:
+        include:
+          - { surface: storybook }
+          - { surface: vault, shard: 1/5 }
+          - { surface: vault, shard: 2/5 }
+          - { surface: vault, shard: 3/5 }
+          - { surface: vault, shard: 4/5 }
+          - { surface: vault, shard: 5/5 }
+
+    steps:
+      # First, so "Upload captures" always finds a file, even when a later
+      # step fails before any capture. An upload that finds none leaves the
+      # earlier attempt's artifact of the same name in place, and the
+      # `visual` job would merge that old capture in as this attempt's.
+      - name: Mark this capture attempt
+        run: |
+          mkdir -p "${{ runner.temp }}/visual"
+          echo "attempt ${GITHUB_RUN_ATTEMPT}" > "${{ runner.temp }}/visual/capture-${{ strategy.job-index }}.txt"
+
+      - name: Checkout code
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2 https://github.com/actions/checkout/releases/tag/v6.0.2
+        with:
+          # Full history so the merge-base resolved by `refs` can be
+          # checked out for the baseline capture.
+          fetch-depth: 0
 
       - name: Setup Node.js
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0 https://github.com/actions/setup-node/releases/tag/v4.4.0
@@ -142,15 +187,6 @@ jobs:
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile --prefer-offline
-
-      # Before the browser, because it costs seconds and gates the rules the
-      # rest of this job depends on. The selection and cropping rules are
-      # invisible when they regress - a wrong crop still produces a picture,
-      # just not one of the change - so a green report is not evidence they
-      # held. Deliberately not `continue-on-error`: everything downstream is
-      # advisory, and this is the one place the job should refuse to go on.
-      - name: Test the report scripts
-        run: pnpm run visual:test
 
       - name: Install Playwright browser
         run: pnpm --filter @services/vault exec playwright install --with-deps chromium
@@ -184,8 +220,8 @@ jobs:
           cp -R packages/babylon-core-ui/visual "$H/core-ui-visual"
           cp packages/babylon-core-ui/playwright.visual.config.ts "$H/core-ui-playwright.visual.config.ts"
           # NOTE: visual-diff.mjs is deliberately NOT stashed. The diff step
-          # runs after "Restore PR head", so it already reads the tracked
-          # copy from the working tree; a stashed copy would never be read.
+          # runs in the `visual` job, on its own checkout of the PR head, so
+          # it reads the tracked copy; a stashed copy would never be read.
           # The runner script itself. Easy to forget, and forgetting it fails
           # the baseline side with a bare "No such file or directory": the
           # script does not exist at the merge-base either.
@@ -206,10 +242,12 @@ jobs:
         continue-on-error: true
         env:
           CAPTURE_ROOT: ${{ runner.temp }}/visual/candidate
-        run: ./.github/scripts/visual-capture.sh
+          SURFACE: ${{ matrix.surface }}
+          SHARD: ${{ matrix.shard }}
+        run: ./.github/scripts/visual-capture.sh "${SURFACE}" "${SHARD}"
 
       - name: Check out merge-base source
-        run: git checkout --force "${{ steps.refs.outputs.merge_base }}"
+        run: git checkout --force "${{ needs.refs.outputs.merge_base }}"
 
       - name: Restore capture harness onto merge-base
         run: |
@@ -253,11 +291,90 @@ jobs:
         continue-on-error: true
         env:
           CAPTURE_ROOT: ${{ runner.temp }}/visual/baseline
-        run: ./.github/scripts/visual-capture.sh
+          SURFACE: ${{ matrix.surface }}
+          SHARD: ${{ matrix.shard }}
+        run: ./.github/scripts/visual-capture.sh "${SURFACE}" "${SHARD}"
 
-      - name: Restore PR head
+      # Transport to the `visual` job, not a deliverable. One directory, so
+      # the artifact holds candidate/ and baseline/ at its root, and the
+      # `visual` job merges every shard's copy back into one tree. The name
+      # is unique per shard, and `overwrite` makes a re-run shard replace
+      # its own earlier upload. "Re-run failed jobs" does not re-run the
+      # shards that passed, so the re-run reads their uploads: a week covers
+      # a re-run after a weekend.
+      - name: Upload captures
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2 https://github.com/actions/upload-artifact/releases/tag/v4.6.2
         if: always()
-        run: git checkout --force "${{ steps.refs.outputs.head_sha }}"
+        with:
+          name: visual-capture-${{ matrix.surface }}-${{ strategy.job-index }}
+          path: ${{ runner.temp }}/visual
+          overwrite: true
+          retention-days: 7
+
+  # Merges the shards and runs the diff, the images and the summary,
+  # unchanged. Runs when a shard failed too, because a missing shard is
+  # reported, not hidden: its screens are absent from the merged tree. Not
+  # when `refs` failed: no shard ran, and an earlier attempt's uploads
+  # would be compared with no baseline named.
+  visual:
+    needs: [refs, capture]
+    if: ${{ !cancelled() && needs.refs.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+
+    outputs:
+      report_sha: ${{ needs.refs.outputs.report_sha }}
+      changed_count: ${{ steps.diff.outputs.changed_count }}
+      compared_surfaces: ${{ steps.diff.outputs.compared_surfaces }}
+      missing_surfaces: ${{ steps.diff.outputs.missing_surfaces }}
+      incomplete_surfaces: ${{ steps.diff.outputs.incomplete_surfaces }}
+      diff_outcome: ${{ steps.diff.outcome }}
+      embed_outcome: ${{ steps.embed.outcome }}
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2 https://github.com/actions/checkout/releases/tag/v6.0.2
+
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0 https://github.com/actions/setup-node/releases/tag/v4.4.0
+        with:
+          node-version-file: '.nvmrc'
+
+      - name: Install Corepack
+        run: npm install -g corepack@0.36.0 && corepack enable
+
+      - name: Resolve pnpm store path
+        shell: bash
+        run: echo "STORE_PATH=$(pnpm store path --silent)" >> "$GITHUB_ENV"
+
+      - name: Cache pnpm store
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0 https://github.com/actions/cache/releases/tag/v4.3.0
+        with:
+          path: ${{ env.STORE_PATH }}
+          key: ${{ runner.os }}-pnpm-store-${{ hashFiles('**/pnpm-lock.yaml') }}
+          restore-keys: |
+            ${{ runner.os }}-pnpm-store-
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile --prefer-offline
+
+      # First, because it costs seconds and gates the rules the rest of
+      # this job depends on. The selection and cropping rules are
+      # invisible when they regress - a wrong crop still produces a picture,
+      # just not one of the change - so a green report is not evidence they
+      # held. Deliberately not `continue-on-error`: everything downstream is
+      # advisory, and this is the one place the job should refuse to go on.
+      - name: Test the report scripts
+        run: pnpm run visual:test
+
+      # Every vault shard writes the same expected-screens manifest, so the
+      # copies that land on each other are identical.
+      - name: Download captures
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0 https://github.com/actions/download-artifact/releases/tag/v4.3.0
+        with:
+          pattern: visual-capture-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/visual
 
       - name: Compare baseline against candidate
         id: diff
@@ -279,7 +396,8 @@ jobs:
             CAND="${{ runner.temp }}/visual/candidate/${SURFACE}"
             OUT="${{ runner.temp }}/visual/report/${SURFACE}"
             # Either capture may have been cut short (both are
-            # continue-on-error), so name the missing side rather than
+            # continue-on-error), or a whole capture job may have failed
+            # and uploaded nothing, so name the missing side rather than
             # letting the diff die on a bare ENOENT. Emptiness is measured in
             # PNGs, not in directory entries: each capture now also writes an
             # expected-screens manifest, and a directory holding only that
@@ -302,8 +420,8 @@ jobs:
               --baseline "$BASE" --candidate "$CAND" --out "$OUT" \
               --expected-baseline "$BASE/expected-screens.txt" \
               --expected-candidate "$CAND/expected-screens.txt" \
-              --baseline-ref "${{ steps.refs.outputs.merge_base }}" \
-              --candidate-ref "${{ steps.refs.outputs.head_sha }}" \
+              --baseline-ref "${{ needs.refs.outputs.merge_base }}" \
+              --candidate-ref "${{ needs.refs.outputs.head_sha }}" \
               | tee -a "${{ runner.temp }}/visual/payload/diff-output.txt"
             N="$(node -e "console.log(require('${OUT}/summary.json').changedCount)")"
             TOTAL_CHANGED=$((TOTAL_CHANGED + N))
@@ -372,7 +490,7 @@ jobs:
           # The head sha, not the merge commit: it is what the published
           # path is keyed on, and it must match what the publish job
           # computes from the same output.
-          REPORT_SHA: ${{ steps.refs.outputs.report_sha }}
+          REPORT_SHA: ${{ needs.refs.outputs.report_sha }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           VISUAL_DIR: ${{ runner.temp }}/visual
         shell: bash
@@ -395,6 +513,8 @@ jobs:
         with:
           name: visual-report
           path: ${{ runner.temp }}/visual/report
+          # A re-run of this job uploads under the same name again.
+          overwrite: true
           retention-days: 14
 
       # Transport to the publish job, not a deliverable. Kept separate from
@@ -407,6 +527,9 @@ jobs:
           name: visual-comment-payload
           path: ${{ runner.temp }}/visual/payload
           if-no-files-found: ignore
+          # A re-run of this job uploads under the same name again, and
+          # `publish` must read this attempt's copy.
+          overwrite: true
           retention-days: 1
 
       - name: Summarise
@@ -422,7 +545,7 @@ jobs:
           {
             echo "## Visual regression"
             echo ""
-            echo "Baseline \`${{ steps.refs.outputs.merge_base }}\` vs candidate \`${{ steps.refs.outputs.report_sha }}\`."
+            echo "Baseline \`${{ needs.refs.outputs.merge_base }}\` vs candidate \`${{ needs.refs.outputs.report_sha }}\`."
             echo ""
             # Branch on whether a comparison happened at all. An unset or
             # empty CHANGED must never render as ":white_check_mark:" —
@@ -471,16 +594,17 @@ jobs:
   # the only one with no `actions/checkout`: the pull request's source and
   # its dependency tree never land here, and this job runs none of it.
   #
-  # What crosses the boundary is an artifact the capture job wrote, and the
+  # What crosses the boundary is an artifact the `visual` job wrote, and the
   # honest description of how it is handled is narrower than "untrusted".
   # Enforced: PNG *filenames* are matched against SAFE_NAME and dropped if
   # they miss, the total published size is capped, and the comment body is
   # length-checked. Not enforced: the PNG *contents* are never parsed, and
   # the Markdown body is `cat` into the comment as written. So code running
-  # in the capture job cannot post as itself or push anywhere, but it can
-  # hand this job arbitrary Markdown to post under github-actions[bot] and
-  # arbitrary bytes named *.png to commit to a public branch. Smaller than a
-  # write token, which is what the split is for - not an airlock.
+  # in the `capture` or `visual` job cannot post as itself or push anywhere,
+  # but it can hand this job arbitrary Markdown to post under
+  # github-actions[bot] and arbitrary bytes named *.png to commit to a public
+  # branch. Smaller than a write token, which is what the split is for - not
+  # an airlock.
   #
   # Closing that gap means making the crossing payload data rather than
   # presentation: visual-embed.mjs emitting a manifest of typed fields
@@ -492,8 +616,8 @@ jobs:
   # malicious PR author - on `pull_request` the workflow file itself comes
   # from the PR branch, so an author can move this permission wherever they
   # like. What it protects against is the realistic threat: a compromised
-  # transitive dependency running inside the capture job, which installs and
-  # executes the PR's whole tree. That code reaches a read-only token here
+  # transitive dependency running inside the `capture` and `visual` jobs,
+  # which install and execute the PR's whole tree. That code reaches a read-only token here
   # instead of one that can force-push over other people's branches.
   # `main` and `release/*` are out of reach either way - the org ruleset
   # requires signed commits and a pull request, and GITHUB_TOKEN cannot
@@ -518,6 +642,8 @@ jobs:
     # token regardless of the `permissions:` block, so both the push and the
     # comment would 403 and fail an advisory check for every external
     # contributor - the job summary carries the same content for those runs.
+    # The one exception is a failed `refs` job: the `visual` job then does
+    # not run, writes no summary, and the red `refs` job is the only signal.
     # Dependabot is excluded for exactly the same reason and is easy to
     # miss: its branches live in this repository, so the fork test passes,
     # but GitHub scopes its token like a fork's.

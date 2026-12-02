@@ -1,4 +1,10 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { COPY } from "@/copy";
@@ -38,10 +44,11 @@ vi.mock("@/context/wallet", () => ({
   useBTCWallet: () => mockBtcWalletState,
 }));
 
-// The pre-sign unlock CTA delegates to useBtcWalletUnlock; mock it so this
-// suite stays focused on DepositProgressView's rendering. `isUnlocking: false`
-// drives the steady "Unlock wallet" label; the hook's reconnect/logging
-// behavior is its own concern.
+// The pre-sign unlock CTA and the lock notice's own action both delegate to
+// useBtcWalletUnlock; mock it so this suite stays focused on
+// DepositProgressView's rendering. `isUnlocking: false` drives the steady
+// "Unlock wallet" label; the hook's reconnect/logging behavior is its own
+// concern.
 const mockUnlock = vi.hoisted(() => vi.fn());
 vi.mock("@/hooks/useBtcWalletUnlock", () => ({
   useBtcWalletUnlock: () => ({ unlock: mockUnlock, isUnlocking: false }),
@@ -717,7 +724,6 @@ describe("DepositProgressView", () => {
   });
 
   describe("error secondary action", () => {
-    const SECONDARY_TEST_ID = "deposit-progress-secondary-action-button";
     const secondary = (overrides: { disabled?: boolean } = {}) => ({
       label: "Withdraw",
       explanation: "Withdrawing cancels this deposit.",
@@ -735,7 +741,9 @@ describe("DepositProgressView", () => {
         />,
       );
 
-      expect(screen.queryByTestId(SECONDARY_TEST_ID)).not.toBeInTheDocument();
+      expect(
+        screen.queryByRole("button", { name: "Withdraw" }),
+      ).not.toBeInTheDocument();
       expect(
         screen.getByRole("button", {
           name: COPY.deposit.progress.buttons.retry,
@@ -754,7 +762,7 @@ describe("DepositProgressView", () => {
         />,
       );
 
-      const secondaryButton = screen.getByTestId(SECONDARY_TEST_ID);
+      const secondaryButton = screen.getByRole("button", { name: "Withdraw" });
       const retry = screen.getByRole("button", {
         name: COPY.deposit.progress.buttons.retry,
       });
@@ -783,7 +791,7 @@ describe("DepositProgressView", () => {
         />,
       );
 
-      fireEvent.click(screen.getByTestId(SECONDARY_TEST_ID));
+      fireEvent.click(screen.getByRole("button", { name: "Withdraw" }));
 
       expect(action.onClick).toHaveBeenCalledTimes(1);
       expect(onRetry).not.toHaveBeenCalled();
@@ -801,7 +809,7 @@ describe("DepositProgressView", () => {
         />,
       );
 
-      expect(screen.getByTestId(SECONDARY_TEST_ID)).toBeDisabled();
+      expect(screen.getByRole("button", { name: "Withdraw" })).toBeDisabled();
       expect(
         screen.getByRole("button", {
           name: COPY.deposit.progress.buttons.retry,
@@ -819,7 +827,9 @@ describe("DepositProgressView", () => {
         />,
       );
 
-      expect(screen.queryByTestId(SECONDARY_TEST_ID)).not.toBeInTheDocument();
+      expect(
+        screen.queryByRole("button", { name: "Withdraw" }),
+      ).not.toBeInTheDocument();
       expect(
         screen.queryByText("Withdrawing cancels this deposit."),
       ).not.toBeInTheDocument();
@@ -835,7 +845,9 @@ describe("DepositProgressView", () => {
         />,
       );
 
-      expect(screen.queryByTestId(SECONDARY_TEST_ID)).not.toBeInTheDocument();
+      expect(
+        screen.queryByRole("button", { name: "Withdraw" }),
+      ).not.toBeInTheDocument();
     });
 
     it("ignores the secondary action on a device-disconnected error, which offers Reconnect", () => {
@@ -849,7 +861,9 @@ describe("DepositProgressView", () => {
         />,
       );
 
-      expect(screen.queryByTestId(SECONDARY_TEST_ID)).not.toBeInTheDocument();
+      expect(
+        screen.queryByRole("button", { name: "Withdraw" }),
+      ).not.toBeInTheDocument();
       expect(
         screen.getByRole("button", {
           name: COPY.deposit.ledger.reconnectButton,
@@ -870,7 +884,9 @@ describe("DepositProgressView", () => {
         />,
       );
 
-      expect(screen.queryByTestId(SECONDARY_TEST_ID)).not.toBeInTheDocument();
+      expect(
+        screen.queryByRole("button", { name: "Withdraw" }),
+      ).not.toBeInTheDocument();
     });
   });
 
@@ -1195,6 +1211,24 @@ describe("DepositProgressView", () => {
 
       expect(mockUnlock).toHaveBeenCalledTimes(1);
       expect(onSign).not.toHaveBeenCalled();
+    });
+
+    it("offers an Unlock wallet action on the lock notice once signing has started", () => {
+      mockBtcWalletState.locked = true;
+      render(
+        <DepositProgressView
+          {...baseProps}
+          isProcessing
+          currentStep={DepositFlowStep.SIGN_PAYOUTS}
+        />,
+      );
+
+      const notice = screen
+        .getByText("Bitcoin wallet is locked")
+        .closest('[role="alert"]') as HTMLElement;
+      expect(
+        within(notice).getByRole("button", { name: "Unlock wallet" }),
+      ).toBeEnabled();
     });
   });
 

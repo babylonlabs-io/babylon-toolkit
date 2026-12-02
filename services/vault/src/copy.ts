@@ -96,6 +96,9 @@ const PEGIN_PROOF_FAILED =
 // Shared by the mined-deadline notice and the terminal callout that carries it.
 const DEADLINE_REVERTED_SECRET_PUBLIC =
   "Because the transaction was mined, your HTLC secret is now public. If the peg-in transaction then appears on Bitcoin, redeem the expired BTCVault from its row before its grace window closes.";
+// What a depositor whose secret is public does once the BTCVault has expired.
+const EXPIRED_SECRET_PUBLIC_STEPS =
+  "If the peg-in transaction then appears on Bitcoin, redeem the expired BTCVault from its row before its grace window closes. Otherwise, refund your BTC once the refund timelock has passed.";
 // Reuses the ABI-keyed message so the callout can't drift from the contract-error string.
 const ACTIVATION_DEADLINE_PASSED_TITLE = "Activation deadline passed";
 const ACTIVATION_DEADLINE_PASSED_BODY = `${CONTRACT_ERROR_MESSAGES.ActivationDeadlineExpired} You can reclaim your BTC through the refund flow once it becomes available.`;
@@ -880,14 +883,21 @@ export const COPY = {
         "Your BTC is not lost. The peg-in was completed on Bitcoin, but the BTCVault was never activated. Withdrawing redeems the BTCVault. The vault provider then claims the BTC on Bitcoin and pays it to your payout address, minus its commission, which takes several days.",
       // Not proven stuck: the deposit may still be refundable, so this names
       // what withdrawing costs and gives up. No figure, as for `bodyStuck`.
+      // The refund sentence is conditional: the app keeps no record of a mined
+      // reveal, so it cannot tell that the secret is still private.
       bodyNotProven:
-        "Withdrawing cancels this deposit instead of activating it. The vault provider must then claim the BTC on Bitcoin and pay it to your payout address, minus its commission, which takes several days. The peg-in fee you already paid is not refunded. You also give up the refund that depends on no one else: waiting for the BTCVault to expire and refunding it yourself.",
-      // Not-proven dialog only, when this is the first BTCVault of a split
+        "Withdrawing cancels this deposit instead of activating it. The vault provider must then claim the BTC on Bitcoin and pay it to your payout address, minus its commission, which takes several days. The peg-in fee you already paid is not refunded. Unless a mined transaction has already made your HTLC secret public, you also give up the refund that depends on no one else: waiting for the BTCVault to expire and refunding it yourself.",
+      // Not proven stuck, opened right after a mined reveal: the secret is
+      // public, so the refund is no longer the depositor's alone to give up.
+      bodyNotProvenSecretPublic:
+        "Withdrawing cancels this deposit instead of activating it. The vault provider must then claim the BTC on Bitcoin and pay it to your payout address, minus its commission, which takes several days. The peg-in fee you already paid is not refunded. Your HTLC secret is already public, so waiting for the BTCVault to expire no longer gives you a refund that depends on no one else: anyone can broadcast the peg-in transaction first.",
+      // Not-proven dialogs only, when this is the first BTCVault of a split
       // deposit and a later one can still activate.
       splitProtectionWarning:
         "This is the first BTCVault of a split deposit. Withdrawing it removes the split's liquidation protection for the remaining BTCVault.",
+      // True for every body: the secret may already be public elsewhere.
       riskAcknowledgement:
-        "I understand this permanently reveals my HTLC secret and cannot be undone.",
+        "I understand that withdrawing publishes my HTLC secret on Ethereum and cannot be undone.",
       confirmButton: "Withdraw without activating",
       retryButton: "Retry",
       cancelButton: "Cancel",
@@ -1205,6 +1215,10 @@ export const COPY = {
       providerSelectDescriptionLink: "please go here.",
       // Sub-line under the v3 intro, describing the picker's ordering.
       providerSortNote: "Sorted by most recent deposit",
+      // Replaces the sort note while a vault provider link pins its provider
+      // above the sorted list.
+      providerSortNotePinned:
+        "The vault provider from your link is listed first. Others are sorted by most recent deposit.",
       providerSelectEmpty: "No vault providers available at this time.",
       providerStatusUnavailable: "Unavailable",
       // Status label for a vault provider that has recently been unreachable
@@ -1239,6 +1253,10 @@ export const COPY = {
       providerMetricPlaceholder: "—",
       // Accessible label / tooltip for the per-provider explorer link.
       providerExplorerLinkLabel: "View vault provider on explorer",
+      // Accessible label / tooltip for the per-provider copy button. It copies
+      // a link that opens the app with this vault provider preselected.
+      providerCopyLinkLabel: (providerName: string) =>
+        `Copy link to deposit with ${providerName}`,
       // Split-option title. "Two-vault split" (not "UTXO split") because the
       // UTXO concept is never introduced to the depositor; the ratio (e.g.
       // "26/74") shows how the deposit is divided across the two BTCVaults.
@@ -1375,15 +1393,16 @@ export const COPY = {
         "BTCVault hashlock not found. The BTCVault may not support activation.",
       // Fallback when an activation fails with nothing readable to show.
       activationFailed: "Failed to activate BTCVault",
+      // Replaces calldata and the HTLC secret in an activation error.
+      redactedHex: "[HEX_REDACTED]",
       // Appended only when the revert was mined, which made the secret public.
       activationRevertedSecretPublic:
         "Because the transaction was mined, your HTLC secret is now public. Retry promptly, or use Withdraw on this screen, before the activation deadline.",
-      // The same, for a mined revert Withdraw would hit too: it is not offered.
-      activationRevertedSecretPublicRetryOnly:
-        "Because the transaction was mined, your HTLC secret is now public. Retry promptly, before the activation deadline.",
       // The same, for a mined Withdraw revert: Withdraw is the action that failed.
-      withdrawRevertedSecretPublic:
-        "The withdrawal did not go through and your BTCVault is unchanged. Because the transaction was mined, your HTLC secret is now public. Retry now, before the activation deadline. If the deadline passes, the BTCVault expires. If the peg-in transaction then appears on Bitcoin, redeem the expired BTCVault from its row before its grace window closes. Otherwise, refund your BTC once the refund timelock has passed.",
+      withdrawRevertedSecretPublic: `The withdrawal did not go through and your BTCVault is unchanged. Because the transaction was mined, your HTLC secret is now public. Retry now, before the activation deadline. If the deadline passes, the BTCVault expires. ${EXPIRED_SECRET_PUBLIC_STEPS}`,
+      // The same, for a mined revert of either reveal that the other reveal
+      // would hit too: an immediate retry may not land, so it names none.
+      revertedSecretPublicCheckStatus: `Because the transaction was mined, your HTLC secret is now public. Check this BTCVault's status before trying again. If its status has not changed when the activation deadline passes, the BTCVault expires. ${EXPIRED_SECRET_PUBLIC_STEPS}`,
       // The same, when the mined revert was the passed deadline: no retry can land.
       deadlineRevertedSecretPublic: DEADLINE_REVERTED_SECRET_PUBLIC,
       // Surfaced if deposit execution is reached while the protocol is frozen or
@@ -2033,6 +2052,16 @@ export const COPY = {
     },
   },
   common: {
+    // Accessible label / tooltip for the copy button beside a shown hash or
+    // address (`CopyableHash`), e.g. "Copy BTC transaction hash 1a2b…9z".
+    copyHashLabel: (
+      chain: string,
+      kind: "tx" | "address",
+      truncatedHash: string,
+    ) =>
+      `Copy ${chain} ${kind === "address" ? "address" : "transaction hash"} ${truncatedHash}`,
+    // Accessible label for the BTC / ETH tag in front of a shown hash.
+    chainBadgeLabel: (chain: string) => `${chain} chain`,
     zeroUsdValue: "$0.00 USD",
     // Placeholder shown where a value is not yet available (e.g. an
     // oracle-priced figure still loading after an asset switch).
@@ -2207,7 +2236,16 @@ export const COPY = {
     },
     locked: {
       title: "Bitcoin wallet is locked",
-      description: "Unlock your Bitcoin wallet in your extension to continue.",
+      description:
+        "Unlock your Bitcoin wallet to continue. If no wallet window appears, open the wallet from your browser's toolbar.",
+      // Notice body after an unlock attempt from the notice. None promises the
+      // deposit continues: an unlock into another account resets it.
+      pendingDescription:
+        "Your Bitcoin wallet already has a request open. Finish it in the wallet window, or open the wallet from your browser's toolbar.",
+      canceledDescription:
+        "Unlock was canceled. Unlock your Bitcoin wallet, then try again.",
+      failedDescription:
+        "Your Bitcoin wallet could not be unlocked from here. Open it from your browser's toolbar, unlock it, then try again.",
       unlockButton: "Unlock wallet",
       // Deposit-form CTA: names the action the unlock unblocks, unlike the
       // wallet-menu entry and progress-modal button, which are just "Unlock wallet".
@@ -2793,6 +2831,16 @@ export const COPY = {
       `© ${year} Babylon Labs. All rights reserved.`,
     legalSeparator: " - ",
   },
+  // Cookie consent banner (components/shared/CookieConsentBanner.tsx). The
+  // body is draft wording, pending legal sign-off.
+  cookieConsent: {
+    regionLabel: "Cookie consent",
+    body: "We use essential cookies to keep your wallet connected. With your consent, we also collect analytics to improve the app.",
+    learnMore: "Learn more",
+    acceptAll: "Accept all",
+    essentialOnly: "Essential only",
+    deny: "Deny",
+  },
   // v3 Explore page (components/pages/Explore.tsx). Per-app names/descriptions
   // are dataset content and live in config/exploreApps.ts, not here.
   explore: {
@@ -3174,9 +3222,9 @@ export const COPY = {
     filterAll: "Show All",
     searchPlaceholder: "Search tx hash or type of transaction",
     searchLabel: "Search activity",
-    // Visible filter options in dropdown order
-    // Redeem / Pending Deposit rows still render but are not filterable —
-    // they don't appear here on purpose.
+    // Visible filter options in dropdown order. Redeem and Pending Deposit
+    // have no option of their own on purpose: Redeem rows list under
+    // Withdrawals and Pending Deposit rows under Deposits (see ActivityList).
     filterTypes: {
       Deposit: "Deposits",
       Withdraw: "Withdrawals",
