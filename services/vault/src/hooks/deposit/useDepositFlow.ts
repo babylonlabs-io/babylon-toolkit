@@ -1608,6 +1608,19 @@ export function useDepositFlow(
         setIsWaiting(true);
 
         let baseStep: DepositFlowStep = DepositFlowStep.AWAIT_BTC_CONFIRMATION;
+        let activePayoutVaultIndex: number | null = null;
+        const advanceToDepositorGraph = () => {
+          advanceStep(DepositFlowStep.SIGN_DEPOSITOR_GRAPH);
+          const vaultIdx = activePayoutVaultIndex;
+          if (vaultIdx === null) return;
+          setPerVaultSteps((prev) =>
+            prev.map((current, index) =>
+              index === vaultIdx
+                ? DepositFlowStep.SIGN_DEPOSITOR_GRAPH
+                : current,
+            ),
+          );
+        };
         const postBroadcastBtcWallet: typeof confirmedBtcWallet &
           Partial<DepositTermsApprover> = {
           ...confirmedBtcWallet,
@@ -1637,7 +1650,7 @@ export function useDepositFlow(
             // Read the phase before the SDK reports progress.
             const isGraph = payoutClaimersDoneRef.current;
             if (isGraph) {
-              advanceStep(DepositFlowStep.SIGN_DEPOSITOR_GRAPH);
+              advanceToDepositorGraph();
               setPayoutSigningProgress({
                 phase: "graph",
                 completed: 0,
@@ -1674,7 +1687,7 @@ export function useDepositFlow(
                     ? "graph"
                     : "claimers";
                   if (phase === "graph") {
-                    advanceStep(DepositFlowStep.SIGN_DEPOSITOR_GRAPH);
+                    advanceToDepositorGraph();
                     setPayoutSigningProgress({
                       phase,
                       completed: 0,
@@ -1921,6 +1934,7 @@ export function useDepositFlow(
           }
 
           try {
+            activePayoutVaultIndex = vi;
             setCurrentVaultIndex(vi);
             advanceStep(DepositFlowStep.AWAIT_PAYOUT_TRANSACTIONS);
             setPerVaultSteps((prev) =>
@@ -2037,6 +2051,8 @@ export function useDepositFlow(
               ),
             );
             // Continue with other vaults
+          } finally {
+            activePayoutVaultIndex = null;
           }
         }
 

@@ -57,6 +57,7 @@ import {
   LOAN_NOTICE_STOPS,
   LOAN_PICKER_STOPS,
   PROVIDER_COLUMNS_STOP,
+  RESUME_PAYOUT_START_STOP,
   RISK_PRICE_RAIL_STOPS,
   screenshotFileName,
   VAULT_REFUND_STOPS,
@@ -474,6 +475,7 @@ export async function ensureOutputDir(): Promise<void> {
           ]
         : []),
       ...Object.values(DEPOSIT_PROGRESS_STOPS),
+      RESUME_PAYOUT_START_STOP,
       DEPOSIT_SPLIT_MINIMUM_STOP,
       ...DEPOSIT_FLOW_STEPS.map(depositProgressStepStop),
       ...Object.values(WBTC_NOTICE_STOPS),
