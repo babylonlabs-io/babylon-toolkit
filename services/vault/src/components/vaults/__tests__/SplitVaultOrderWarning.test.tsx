@@ -3,22 +3,28 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import type { VaultOrderParams } from "@/applications/aave/positionNotifications";
 import { COPY } from "@/copy";
 
 import { SplitVaultOrderWarning } from "../SplitVaultOrderWarning";
 
+const SPLIT_RISK_PARAMS = {
+  CF: 0.78,
+  THF: 1.08,
+  LB: 1.05,
+  expectedHF: 0.99,
+};
+
 const mocks = vi.hoisted(() => ({
   applyReorderedOrder: vi.fn(),
   executeReorder: vi.fn().mockResolvedValue(true),
-  calculate: vi.fn(),
   splitOrder: {
     expectedVaultIds: [] as string[] | null,
     hasMismatch: false,
     isError: false,
   },
-  params: null as {
-    vaults: { id: string; btc: number; name: string }[];
-  } | null,
+  orderParams: null as VaultOrderParams | null,
+  status: "ready" as string,
   pendingWrite: null as { phase: "submitting" } | null,
 }));
 
@@ -27,11 +33,11 @@ vi.mock("@/applications/aave/hooks/useSplitVaultOrder", () => ({
 }));
 
 vi.mock("@/applications/aave/hooks/usePositionNotifications", () => ({
-  usePositionNotifications: () => ({ params: mocks.params }),
-}));
-
-vi.mock("@/applications/aave/positionNotifications", () => ({
-  calculate: mocks.calculate,
+  usePositionNotifications: () => ({
+    orderParams: mocks.orderParams,
+    params: mocks.status === "ready" ? mocks.orderParams : null,
+    status: mocks.status,
+  }),
 }));
 
 vi.mock("@/applications/aave/hooks/useReorderVaults", () => ({
@@ -71,14 +77,16 @@ describe("SplitVaultOrderWarning", () => {
       hasMismatch: false,
       isError: false,
     };
-    // Position params the optimizer can judge, and it accepts the order.
-    mocks.params = {
+    // A valid 2-vault split whose construction order [sacrificial, protected]
+    // the real optimizer accepts.
+    mocks.orderParams = {
+      ...SPLIT_RISK_PARAMS,
       vaults: [
-        { id: "0xsacrificial", btc: 0.1, name: "sacrificial" },
-        { id: "0xprotected", btc: 0.9, name: "protected" },
+        { id: "0xprotected", btc: 0.0357, name: "protected" },
+        { id: "0xsacrificial", btc: 0.0143, name: "sacrificial" },
       ],
     };
-    mocks.calculate.mockReturnValue({ optimalVaultOrder: null });
+    mocks.status = "ready";
     mocks.pendingWrite = null;
   });
 
@@ -188,7 +196,7 @@ describe("SplitVaultOrderWarning", () => {
       hasMismatch: true,
       isError: false,
     };
-    mocks.params = null;
+    mocks.orderParams = null;
 
     render(
       <SplitVaultOrderWarning
@@ -204,6 +212,84 @@ describe("SplitVaultOrderWarning", () => {
         name: COPY.vaults.splitOrderWarning.action,
       }),
     ).toBeDisabled();
+  });
+
+  it("disables the restore action when orderParams holds a different vault set", () => {
+    mocks.splitOrder = {
+      expectedVaultIds: ["0xsacrificial", "0xprotected"],
+      hasMismatch: true,
+      isError: false,
+    };
+    mocks.orderParams = {
+      ...SPLIT_RISK_PARAMS,
+      vaults: [
+        { id: "0xprotected", btc: 0.0357, name: "protected" },
+        { id: "0xsacrificial", btc: 0.0143, name: "sacrificial" },
+        { id: "0xextra", btc: 0.01, name: "extra" },
+      ],
+    };
+
+    render(
+      <SplitVaultOrderWarning
+        connectedAddress="0xuser"
+        currentVaultIds={["0xprotected", "0xsacrificial"]}
+        onSuccess={vi.fn()}
+      />,
+      { wrapper: Wrapper },
+    );
+
+    expect(
+      screen.getByRole("button", {
+        name: COPY.vaults.splitOrderWarning.action,
+      }),
+    ).toBeDisabled();
+  });
+
+  it("disables the restore action when expectedVaultIds contains duplicate IDs", () => {
+    mocks.splitOrder = {
+      expectedVaultIds: ["0xsacrificial", "0xsacrificial"],
+      hasMismatch: true,
+      isError: false,
+    };
+
+    render(
+      <SplitVaultOrderWarning
+        connectedAddress="0xuser"
+        currentVaultIds={["0xprotected", "0xsacrificial"]}
+        onSuccess={vi.fn()}
+      />,
+      { wrapper: Wrapper },
+    );
+
+    expect(
+      screen.getByRole("button", {
+        name: COPY.vaults.splitOrderWarning.action,
+      }),
+    ).toBeDisabled();
+  });
+
+  it("keeps restore enabled under stale-price when the optimizer accepts the split order", () => {
+    mocks.splitOrder = {
+      expectedVaultIds: ["0xsacrificial", "0xprotected"],
+      hasMismatch: true,
+      isError: false,
+    };
+    mocks.status = "stale-price";
+
+    render(
+      <SplitVaultOrderWarning
+        connectedAddress="0xuser"
+        currentVaultIds={["0xprotected", "0xsacrificial"]}
+        onSuccess={vi.fn()}
+      />,
+      { wrapper: Wrapper },
+    );
+
+    expect(
+      screen.getByRole("button", {
+        name: COPY.vaults.splitOrderWarning.action,
+      }),
+    ).toBeEnabled();
   });
 
   it("warns that the order is unverified when the registry read fails", () => {
@@ -227,37 +313,33 @@ describe("SplitVaultOrderWarning", () => {
     );
   });
 
-  it("stays hidden when the optimizer would move away from construction order", () => {
+  it("stays hidden when the optimizer would move away from construction order, including with zero debt", () => {
+    // 0.0143 / 0.0357 split plus a third 0.01 BTC vault with zero debt: the
+    // real optimizer prefers 0.0357 first over restoring [0.0143, 0.0357, 0.01].
     mocks.splitOrder = {
-      expectedVaultIds: ["0xsacrificial", "0xprotected"],
+      expectedVaultIds: ["0xsacrificial", "0xprotected", "0xthird"],
       hasMismatch: true,
       isError: false,
     };
-    mocks.params = {
+    mocks.orderParams = {
+      ...SPLIT_RISK_PARAMS,
+      totalDebtUsd: 0,
       vaults: [
-        { id: "0xprotected", btc: 0.9, name: "protected" },
-        { id: "0xsacrificial", btc: 0.1, name: "sacrificial" },
+        { id: "0xprotected", btc: 0.0357, name: "protected" },
+        { id: "0xthird", btc: 0.01, name: "third" },
+        { id: "0xsacrificial", btc: 0.0143, name: "sacrificial" },
       ],
     };
-    mocks.calculate.mockReturnValue({ optimalVaultOrder: [] });
 
     render(
       <SplitVaultOrderWarning
         connectedAddress="0xuser"
-        currentVaultIds={["0xprotected", "0xsacrificial"]}
+        currentVaultIds={["0xprotected", "0xthird", "0xsacrificial"]}
         onSuccess={vi.fn()}
       />,
       { wrapper: Wrapper },
     );
 
-    expect(mocks.calculate).toHaveBeenCalledWith(
-      expect.objectContaining({
-        vaults: [
-          { id: "0xsacrificial", btc: 0.1, name: "sacrificial" },
-          { id: "0xprotected", btc: 0.9, name: "protected" },
-        ],
-      }),
-    );
     expect(
       screen.queryByTestId("split-vault-order-warning"),
     ).not.toBeInTheDocument();

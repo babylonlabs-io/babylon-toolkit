@@ -68,6 +68,29 @@ export interface Warning {
   tone?: "soft";
 }
 
+/**
+ * Inputs the vault-order optimizer needs to judge a candidate queue order.
+ * Independent of BTC price; carries live `totalDebtUsd` when available so
+ * active-debt cascades match `calculate()` across `MIN_DEBT_THRESHOLD`, while
+ * zero or dust debt falls back to a positive reference debt.
+ */
+export interface VaultOrderParams {
+  vaults: Vault[];
+  CF: number;
+  /** Split target health factor (`VaultSplitParams.THF`) */
+  THF: number;
+  /** Liquidation bonus at `expectedHF` (`VaultSplitParams.LB`) */
+  LB: number;
+  /** Expected health factor at liquidation (`VaultSplitParams.expectedHF`) */
+  expectedHF: number;
+  /**
+   * Live debt in USD when known. Values at or above the dust threshold are
+   * passed to `simulateCascade` so long cascades match `calculate()`; zero,
+   * dust, or omitted values use the positive reference debt instead.
+   */
+  totalDebtUsd?: number;
+}
+
 export interface CalculatorParams {
   /**
    * The market price now. A group whose trigger is above it is seized at this

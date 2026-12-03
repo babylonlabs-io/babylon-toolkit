@@ -4,12 +4,16 @@ import {
   EXPECTED_HEALTH_FACTOR_AT_LIQUIDATION,
   SPLIT_TARGET_HEALTH_FACTOR,
 } from "@babylonlabs-io/ts-sdk/tbv/integrations/aave";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { COPY } from "@/copy";
 
 import { deriveBannerState } from "../bannerSeverity";
-import { calculate, withDistancesAt } from "../calculate";
+import {
+  calculate,
+  findOptimalVaultOrder,
+  withDistancesAt,
+} from "../calculate";
 import type { CalculatorParams, Vault, Warning } from "../types";
 
 // ── Helpers ──────────────────────────────────────────────────────
@@ -1393,5 +1397,140 @@ describe("WBTC debt notice", () => {
       makeParams([v(1)], { totalDebtUsd: 0, hasWbtcDebt: true }),
     );
     expect(hasWarning(result.warnings, "wbtc-debt")).toBe(false);
+  });
+});
+
+describe("findOptimalVaultOrder", () => {
+  const TESTNET_PARAMS = {
+    CF: 0.78,
+    THF: SPLIT_TARGET_HEALTH_FACTOR,
+    LB: 1.05,
+    expectedHF: EXPECTED_HEALTH_FACTOR_AT_LIQUIDATION,
+  };
+
+  it("rejects a suboptimal 3-vault split order even when calculate skips it at zero or dust debt", () => {
+    const vaults = [v(0.0143), v(0.0357), v(0.01)];
+    const zeroDebt = calculate(
+      makeParams(vaults, { ...TESTNET_PARAMS, totalDebtUsd: 0 }),
+    );
+    const dustDebt = calculate(
+      makeParams(vaults, { ...TESTNET_PARAMS, totalDebtUsd: 500 }),
+    );
+    const activeDebt = calculate(
+      makeParams(vaults, { ...TESTNET_PARAMS, totalDebtUsd: 1200 }),
+    );
+    const order = findOptimalVaultOrder({ vaults, ...TESTNET_PARAMS });
+
+    expect(zeroDebt.optimalVaultOrder).toBeNull();
+    expect(dustDebt.optimalVaultOrder).toBeNull();
+    expect(order).not.toBeNull();
+    expect(order).toEqual(activeDebt.optimalVaultOrder);
+    expect(order![0].btc).toBe(0.0357);
+  });
+
+  it("accepts a properly ordered 2-vault split", () => {
+    const vaults = [v(0.0143), v(0.0357)];
+
+    expect(findOptimalVaultOrder({ vaults, ...TESTNET_PARAMS })).toBeNull();
+  });
+
+  it("rejects an inverted 2-vault split", () => {
+    const vaults = [v(0.0357), v(0.0143)];
+    const order = findOptimalVaultOrder({ vaults, ...TESTNET_PARAMS });
+
+    expect(order?.map((vault) => vault.btc)).toEqual([0.0143, 0.0357]);
+  });
+
+  it("matches calculate on an active-debt multi-event cascade where reference debt halts early", () => {
+    const vaults = [
+      v(7.2),
+      v(2.016),
+      v(0.56448),
+      v(0.158054),
+      v(0.044256),
+      v(0.012391),
+      v(0.0034189),
+      v(0.0014),
+    ];
+    const activeDebt = calculate(
+      makeParams(vaults, { ...TESTNET_PARAMS, totalDebtUsd: 100_000 }),
+    );
+    const withLiveDebt = findOptimalVaultOrder({
+      vaults,
+      ...TESTNET_PARAMS,
+      totalDebtUsd: 100_000,
+    });
+
+    expect(activeDebt.optimalVaultOrder).not.toBeNull();
+    expect(withLiveDebt).toEqual(activeDebt.optimalVaultOrder);
+    expect(withLiveDebt!.slice(-2).map((vault) => vault.btc)).toEqual([
+      0.0014, 0.0034189,
+    ]);
+  });
+
+  it("falls back to reference debt for sub-threshold dust debt and non-finite totalDebtUsd", () => {
+    const dustOrder = findOptimalVaultOrder({
+      vaults: [v(0.0357), v(0.0143)],
+      ...TESTNET_PARAMS,
+      totalDebtUsd: 0.005,
+    });
+    expect(dustOrder?.map((vault) => vault.btc)).toEqual([0.0143, 0.0357]);
+
+    const infiniteDebtOrder = findOptimalVaultOrder({
+      vaults: [v(0.0357), v(0.0143), v(0.01)],
+      ...TESTNET_PARAMS,
+      totalDebtUsd: Number.POSITIVE_INFINITY,
+    });
+    expect(infiniteDebtOrder?.map((vault) => vault.btc)).toEqual([
+      0.0357, 0.01, 0.0143,
+    ]);
+  });
+
+  it("returns null when raw seized fraction exceeds 1 and treats NaN risk params as weird-params in calculate", () => {
+    const vaults = [v(0.005), v(0.995)];
+
+    expect(
+      findOptimalVaultOrder({
+        vaults,
+        ...TESTNET_PARAMS,
+        THF: 0.8,
+      }),
+    ).toBeNull();
+
+    const nanParams = calculate(
+      makeParams([v(0.0357), v(0.0143)], {
+        ...TESTNET_PARAMS,
+        CF: Number.NaN,
+      }),
+    );
+    expect(nanParams.groups).toEqual([]);
+    expect(hasWarning(nanParams.warnings, "weird-params")).toBe(true);
+  });
+
+  it("returns null without DP failure for negative or non-finite vault amounts", () => {
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      expect(
+        findOptimalVaultOrder({
+          vaults: [v(-0.5), v(1)],
+          ...TESTNET_PARAMS,
+        }),
+      ).toBeNull();
+      expect(
+        findOptimalVaultOrder({
+          vaults: [v(Number.NaN), v(1)],
+          ...TESTNET_PARAMS,
+        }),
+      ).toBeNull();
+      expect(
+        findOptimalVaultOrder({
+          vaults: [v(Number.MAX_VALUE), v(Number.MAX_VALUE)],
+          ...TESTNET_PARAMS,
+        }),
+      ).toBeNull();
+      expect(errorSpy).not.toHaveBeenCalled();
+    } finally {
+      errorSpy.mockRestore();
+    }
   });
 });

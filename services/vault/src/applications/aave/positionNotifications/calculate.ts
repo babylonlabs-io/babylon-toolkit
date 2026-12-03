@@ -22,11 +22,26 @@ import type {
   CalculatorResult,
   LiquidationGroup,
   Vault,
+  VaultOrderParams,
   Warning,
 } from "./types";
 
 /** Minimum debt or collateral value (USD) for position advice. */
 const DUST_THRESHOLD_USD = 1000;
+
+/**
+ * Positive reference debt used when judging a vault order without active
+ * non-dust debt. Each `simulateOneGroup` step scales debt linearly, though
+ * `simulateCascade` halts once remaining debt drops to `MIN_DEBT_THRESHOLD`;
+ * matching `DUST_THRESHOLD_USD` aligns the fallback with the smallest debt
+ * `calculate` scores, while active-debt callers pass their live `totalDebtUsd`.
+ */
+const REFERENCE_ORDER_DEBT_USD = DUST_THRESHOLD_USD;
+
+/** Governance parameters are valid only when raw seized fraction is in (0, 1]. */
+function isValidSeizedFraction(seizedFractionRaw: number): boolean {
+  return seizedFractionRaw > 0 && seizedFractionRaw <= 1;
+}
 
 /** Distance to liquidation (%) below which we raise an urgent warning */
 const URGENT_DISTANCE_PCT = 5;
@@ -325,6 +340,137 @@ export function withDistancesAt(
   };
 }
 
+interface OptimalOrderAnalysis {
+  optimalVaultOrder: Vault[] | null;
+  globalOptimalOrder: Vault[];
+  optimalG1Btc: number;
+}
+
+function analyzeOptimalOrder(
+  params: VaultOrderParams,
+  totalBtc: number,
+  seizedFraction: number,
+  scoringDebtUsd: number,
+): OptimalOrderAnalysis {
+  const { vaults, CF, THF, LB, expectedHF } = params;
+  const nVaults = vaults.length;
+
+  const {
+    order: globalOptimalOrder,
+    sumBtcAfterEvents: optimalSum,
+    btcAfterG1: optimalBtcAfterG1,
+  } = computeOptimalOrder(
+    vaults,
+    scoringDebtUsd,
+    seizedFraction,
+    SEIZURE_TOL,
+    CF,
+    THF,
+    LB,
+    expectedHF,
+  );
+  const { sumBtcAfterEvents: currentSum, btcAfterG1: currentBtcAfterG1 } =
+    simulateCascade(
+      vaults,
+      scoringDebtUsd,
+      seizedFraction,
+      SEIZURE_TOL,
+      CF,
+      THF,
+      LB,
+      expectedHF,
+    );
+
+  // Past the DP cap the optimizer returns a largest-first heuristic, not a
+  // guaranteed optimum — don't trust reorder comparisons in that mode.
+  const optimizerReliable = nVaults <= MAX_DP_N;
+  const sumImproves =
+    optimizerReliable && optimalSum > currentSum + REORDER_TOL;
+  const afterG1Improves =
+    optimizerReliable &&
+    !sumImproves &&
+    optimalBtcAfterG1 > currentBtcAfterG1 + REORDER_TOL;
+  let reorderWouldHelp = sumImproves || afterG1Improves;
+
+  const optimalG1Vaults = getGroup1FromOrder(
+    globalOptimalOrder,
+    seizedFraction,
+    SEIZURE_TOL,
+  );
+  const optimalG1Btc = optimalG1Vaults.reduce((s, v) => s + v.btc, 0);
+
+  const currentG1Vaults = getGroup1FromOrder(
+    vaults,
+    seizedFraction,
+    SEIZURE_TOL,
+  );
+  const currentG1Btc = currentG1Vaults.reduce((s, v) => s + v.btc, 0);
+  const isCliff = currentG1Vaults.length === nVaults && nVaults > 1;
+
+  // Don't suggest a reorder that would newly introduce an over-seizure
+  // condition (Group 1 loses more in excess than it protects) that the current
+  // order doesn't already have — a reorder should never make the position
+  // worse. Cliff cases are exempt: for a cliff, reordering is always an
+  // improvement even if the result over-seizes.
+  if (reorderWouldHelp && nVaults >= 2 && !isCliff) {
+    const targetSeizure = totalBtc * seizedFraction;
+    const currentOverSeizure = Math.max(0, currentG1Btc - targetSeizure);
+    const currentProtected = Math.max(0, totalBtc - currentG1Btc);
+    const currentHasOverSeizure = currentOverSeizure > currentProtected;
+
+    const optOver = Math.max(0, optimalG1Btc - targetSeizure);
+    const optProtected = totalBtc - optimalG1Btc;
+    const optIsCliff = optimalG1Vaults.length === nVaults;
+    const optWouldOverSeize = optOver > optProtected && !optIsCliff;
+
+    if (!currentHasOverSeizure && optWouldOverSeize) {
+      reorderWouldHelp = false;
+    }
+  }
+
+  return {
+    optimalVaultOrder: reorderWouldHelp ? globalOptimalOrder : null,
+    globalOptimalOrder,
+    optimalG1Btc,
+  };
+}
+
+/**
+ * Returns a strictly better liquidation order than `params.vaults`, or `null`
+ * when the given order is already acceptable (or protocol parameters are
+ * invalid, vault amounts are invalid, or the vault count exceeds the DP cap).
+ *
+ * Shares the exact optimizer and over-seizure guard with {@link calculate},
+ * without its zero-debt, dust, or BTC-price gates. Uses live `totalDebtUsd`
+ * when it is at or above {@link DUST_THRESHOLD_USD} so active-debt cascades
+ * match `calculate()` across `MIN_DEBT_THRESHOLD`, and falls back to
+ * {@link REFERENCE_ORDER_DEBT_USD} at zero or dust debt.
+ */
+export function findOptimalVaultOrder(
+  params: VaultOrderParams,
+): Vault[] | null {
+  if (params.vaults.some((vault) => vault.btc < 0)) {
+    return null;
+  }
+  const totalBtc = params.vaults.reduce((s, v) => s + v.btc, 0);
+  if (!Number.isFinite(totalBtc)) return null;
+  const { seizedFraction, seizedFractionRaw } = computeSeizedFractionDetailed(
+    params.CF,
+    params.LB,
+    params.THF,
+    params.expectedHF,
+  );
+  if (!isValidSeizedFraction(seizedFractionRaw)) return null;
+  const scoringDebtUsd =
+    params.totalDebtUsd !== undefined &&
+    Number.isFinite(params.totalDebtUsd) &&
+    params.totalDebtUsd >= DUST_THRESHOLD_USD
+      ? params.totalDebtUsd
+      : REFERENCE_ORDER_DEBT_USD;
+  return analyzeOptimalOrder(params, totalBtc, seizedFraction, scoringDebtUsd)
+    .optimalVaultOrder;
+}
+
 /**
  * Compute the partial-liquidation cascade and position warnings.
  *
@@ -422,8 +568,8 @@ export function calculate(
     bonusCurve,
     expectedHF,
   };
-  // Governance parameters are invalid when the seizure fraction is outside [0, 1].
-  const seizedParamsInvalid = seizedFractionRaw <= 0 || seizedFractionRaw > 1;
+  // Governance parameters are invalid when the seizure fraction is outside (0, 1].
+  const seizedParamsInvalid = !isValidSeizedFraction(seizedFractionRaw);
 
   // ── 3. Group calculation (against the current on-chain order) ──
   //
@@ -578,84 +724,20 @@ export function calculate(
   // optimizer's best order; only when the optimizer strictly improves the
   // cascade do we surface the optimal order for the user to apply.
 
-  const {
-    order: globalOptimalOrder,
-    sumBtcAfterEvents: optimalSum,
-    btcAfterG1: optimalBtcAfterG1,
-  } = computeOptimalOrder(
-    vaults,
-    totalDebtUsd,
-    seizedFraction,
-    SEIZURE_TOL,
-    CF,
-    THF,
-    LB,
-    expectedHF,
-  );
-  const { sumBtcAfterEvents: currentSum, btcAfterG1: currentBtcAfterG1 } =
-    simulateCascade(
-      vaults,
-      totalDebtUsd,
+  const { optimalVaultOrder, globalOptimalOrder, optimalG1Btc } =
+    analyzeOptimalOrder(
+      { vaults, CF, THF, LB, expectedHF },
+      totalBtc,
       seizedFraction,
-      SEIZURE_TOL,
-      CF,
-      THF,
-      LB,
-      expectedHF,
+      totalDebtUsd,
     );
-
-  // Past the DP cap the optimizer returns a largest-first heuristic, not a
-  // guaranteed optimum — don't trust reorder comparisons in that mode.
-  const optimizerReliable = nVaults <= MAX_DP_N;
-  const sumImproves =
-    optimizerReliable && optimalSum > currentSum + REORDER_TOL;
-  const afterG1Improves =
-    optimizerReliable &&
-    !sumImproves &&
-    optimalBtcAfterG1 > currentBtcAfterG1 + REORDER_TOL;
-  let reorderWouldHelp = sumImproves || afterG1Improves;
+  const reorderWouldHelp = optimalVaultOrder !== null;
   const globalOptimalOrderStr = globalOptimalOrder
     .map((v) => v.name)
     .join(" → ");
-
-  const optimalG1Vaults = getGroup1FromOrder(
-    globalOptimalOrder,
-    seizedFraction,
-    SEIZURE_TOL,
-  );
-  const optimalG1Btc = optimalG1Vaults.reduce((s, v) => s + v.btc, 0);
   const currentGroup1Btc = firstPathGroup?.combinedBtc ?? Infinity;
   const group1ReorderWouldHelp =
     reorderWouldHelp && currentGroup1Btc > optimalG1Btc + REORDER_TOL;
-
-  // Don't suggest a reorder that would newly introduce an over-seizure
-  // condition (Group 1 loses more in excess than it protects) that the current
-  // order doesn't already have — a reorder should never make the position
-  // worse. Cliff cases are exempt: for a cliff, reordering is always an
-  // improvement even if the result over-seizes.
-  if (reorderWouldHelp && nVaults >= 2 && !isCliff) {
-    const currentOverSeizure = firstPathGroup
-      ? firstPathGroup.overSeizureBtc
-      : 0;
-    const currentProtected = firstPathGroup
-      ? firstPathGroup.btcRemainingAfter
-      : 0;
-    const currentHasOverSeizure = currentOverSeizure > currentProtected;
-
-    const optTarget = totalBtc * seizedFraction;
-    const optOver = Math.max(0, optimalG1Btc - optTarget);
-    const optProtected = totalBtc - optimalG1Btc;
-    const optIsCliff = optimalG1Vaults.length === nVaults;
-    const optWouldOverSeize = optOver > optProtected && !optIsCliff;
-
-    if (!currentHasOverSeizure && optWouldOverSeize) {
-      reorderWouldHelp = false;
-    }
-  }
-
-  const optimalVaultOrder: Vault[] | null = reorderWouldHelp
-    ? globalOptimalOrder
-    : null;
 
   // ── 7. Warnings: too-many-vaults ───────────────────────────────
 
