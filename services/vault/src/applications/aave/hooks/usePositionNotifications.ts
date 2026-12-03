@@ -57,8 +57,8 @@ export interface UsePositionNotificationsResult {
    * reconciled with the Spoke's live health factor: the live warning can be
    * added or take its place, and a fresh live health factor outside the urgent
    * band removes it. A fresh live health factor at or above 1 also overrules a
-   * first event the calculator has below its trigger: every event then stays
-   * priced at its own trigger. With `status === "position-unavailable"` it is
+   * first event the calculator has below its trigger: every event then reads
+   * as on a healthy position. With `status === "position-unavailable"` it is
    * null, or carries only that urgent warning.
    */
   result: CalculatorResult | null;
@@ -175,6 +175,7 @@ export function usePositionNotifications(
 
   const {
     collateralVaults,
+    borrowedAssets,
     debtValueUsd,
     healthFactor,
     indexerError,
@@ -355,6 +356,7 @@ export function usePositionNotifications(
       LB: splitParams.LB,
       bonusCurve: splitParams.bonusCurve,
       expectedHF: splitParams.expectedHF,
+      hasWbtcDebt: borrowedAssets.some((asset) => asset.symbol === "WBTC"),
       minPeginBtc: pegInConfig
         ? satoshiToBtcNumber(pegInConfig.minimumPegInAmount)
         : null,
@@ -428,6 +430,7 @@ export function usePositionNotifications(
     isBtcPriceFailing,
     btcPriceUsd,
     collateralVaults,
+    borrowedAssets,
     debtValueUsd,
     healthFactor,
     indexerError,

@@ -324,6 +324,24 @@ describe("Liquidation Dashboard tour", () => {
     });
   });
 
+  it("shows the position banner for WBTC debt", () => {
+    usePositionNotificationsMock.mockReturnValue({
+      ...READY_NOTIFICATIONS,
+      result: calculate({ ...LIVE_PARAMS, hasWbtcDebt: true }),
+    });
+    render(<Liquidations />);
+    expect(screen.queryByTestId("position-banner") !== null).toBe(true);
+  });
+
+  it("does not show the position banner without WBTC debt", () => {
+    usePositionNotificationsMock.mockReturnValue({
+      ...READY_NOTIFICATIONS,
+      result: calculate({ ...LIVE_PARAMS, hasWbtcDebt: false }),
+    });
+    render(<Liquidations />);
+    expect(screen.queryByTestId("position-banner") !== null).toBe(false);
+  });
+
   it("welcomes the first visitor when the analysis is ready", async () => {
     render(<Liquidations />);
 
@@ -789,7 +807,7 @@ describe("Liquidation Dashboard simulator", () => {
     expect(await screen.findByText("92% seized")).toBeVisible();
   });
 
-  it("keeps a simulated event priced at its trigger, moving only its distance", () => {
+  it("keeps a partial event's estimate price when the simulator price moves", () => {
     render(<Liquidations />);
     const simulated = Math.round(firstGroup.liquidationPrice * 0.9);
     const distanceAt = (price: number) =>
@@ -802,8 +820,10 @@ describe("Liquidation Dashboard simulator", () => {
     ).toBeGreaterThan(0);
     expect(screen.getByText(`+${distanceAt(simulated)}`)).toBeVisible();
     expect(
-      screen.queryByText(COPY.liquidations.events.estimatedAtPrice),
-    ).not.toBeInTheDocument();
+      screen.getByText(COPY.liquidations.events.estimatedAtPrice).parentElement,
+    ).toHaveTextContent(
+      formatPriceUsd(firstGroup.liquidationPrice * LIVE_PARAMS.expectedHF),
+    );
   });
 
   it("says the events ahead assume a gradual fall", () => {
@@ -850,8 +870,10 @@ describe("Liquidation Dashboard simulator", () => {
 
     expect(screen.getByTestId("liq-band-0")).toBeInTheDocument();
     expect(
-      screen.queryByText(COPY.liquidations.events.estimatedAtPrice),
-    ).not.toBeInTheDocument();
+      screen.getByText(COPY.liquidations.events.estimatedAtPrice).parentElement,
+    ).toHaveTextContent(
+      formatPriceUsd(firstGroup.liquidationPrice * LIVE_PARAMS.expectedHF),
+    );
   });
 
   // The Timeline's price scale throws on triggers out of order. Below HF

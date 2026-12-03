@@ -39,6 +39,7 @@ export const RECORDED_DEPLOYMENT = {
   AAVE_ADAPTER: profile.contracts.aaveAdapter as Address,
   AAVE_ADAPTER_CONFIG: profile.contracts.aaveAdapterConfig as Address,
   BTC_PRICE_FEED: profile.contracts.btcPriceFeed as Address,
+  AAVE_HUB: profile.contracts.aaveHub as Address,
   ETH_CHAIN_ID: String(profile.ethChainId),
 };
 
@@ -103,4 +104,17 @@ export const RECORDED_DEPOSITOR = {
    * and the vault list, the position and the balance all come back empty.
    */
   ETH_ADDRESS: "0x67158C9891FB47E0Ca719263392f4657b1C75002",
+} as const;
+
+/**
+ * The one vault provider the recording's indexer lists: the only row of the
+ * recorded providers query (`vaultProviders.items`), which is every provider
+ * the deposit picker can show. A spec that links to a provider (`?vp=`) must
+ * name this one, or the link matches nothing and changes nothing.
+ */
+export const RECORDED_VAULT_PROVIDER = {
+  /** The provider's id, as the recording holds it: lowercase. */
+  ETH_ADDRESS: "0xaf8d9d665f4e27f3966a074dce5c50684bfbe358",
+  /** Its registered name, which the picker shows. */
+  NAME: "vault-provider-0",
 } as const;

@@ -52,13 +52,43 @@ vi.mock("@/infrastructure", () => ({
   logger: { error: vi.fn(), warn: vi.fn(), event: vi.fn() },
 }));
 
+const mockTrackEvent = vi.hoisted(() => vi.fn());
+vi.mock("@/infrastructure/analytics", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/infrastructure/analytics")>()),
+  trackEvent: mockTrackEvent,
+}));
+
+/** Each tracked event with its fields, built the way trackEvent builds them. */
+function trackedEvents(): [unknown, unknown][] {
+  return mockTrackEvent.mock.calls.map(([event, properties]) => [
+    event,
+    typeof properties === "function" ? properties() : properties,
+  ]);
+}
+
 vi.mock("@tanstack/react-query", () => ({
   useQueryClient: () => ({ invalidateQueries: mockInvalidateQueries }),
 }));
 
+const ethWallet = vi.hoisted(() => ({ address: "0xuser" }));
 vi.mock("@/context/wallet", () => ({
-  useETHWallet: () => ({ address: "0xuser" }),
+  useETHWallet: () => ethWallet,
 }));
+
+const reserveLabel = vi.hoisted(() => ({ throws: false }));
+vi.mock("../../utils/reserveTokenLabel", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("../../utils/reserveTokenLabel")>();
+  return {
+    ...actual,
+    getReserveTokenLabel: (
+      ...args: Parameters<typeof actual.getReserveTokenLabel>
+    ) => {
+      if (reserveLabel.throws) throw new Error("label lookup failed");
+      return actual.getReserveTokenLabel(...args);
+    },
+  };
+});
 
 vi.mock("@/clients/eth-contract/walletChain", () => ({
   getWalletClientOnExpectedChain: vi
@@ -87,14 +117,19 @@ import {
 } from "@/utils/errors";
 
 import { STOP_WAITING_AVAILABLE_AFTER_MS } from "../../constants";
+import { getPendingAaveWrite } from "../../services/pendingAaveWrite";
 import { BorrowReserveCapUnavailableError } from "../../utils/borrowReserveLimit";
 import { useBorrowTransaction } from "../useBorrowTransaction";
 
 const RESERVE = {} as never;
+// The underlying is the registry's mainnet USDC.
+const USDC_UNDERLYING = "0x0b2C639c533813f4Aa9D7837CAf62653d097Ff85";
 const LIVE_RESERVE = {
   reserveId: "r1",
+  reserve: { underlying: USDC_UNDERLYING },
   token: { address: "0xtoken", decimals: 6, symbol: "USDC" },
 } as never;
+const BORROW_FIELDS = { reserve: "USDC", wallet_address: "0xuser" };
 
 const HASH =
   "0x5555555555555555555555555555555555555555555555555555555555555555";
@@ -116,10 +151,15 @@ function unconfirmedBorrow(): UnconfirmedTransactionError {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  // `clearAllMocks` keeps implementations, so a refresh one test holds open
+  // would otherwise hold every later one too.
+  mockInvalidateQueries.mockReset();
   gateMock.value = { protocol: null, aave: null };
   mockAssertNoTransactionInFlight.mockResolvedValue(undefined);
   mockAssertReserve.mockResolvedValue(undefined);
   mockGetERC20Decimals.mockResolvedValue(6);
+  ethWallet.address = "0xuser";
+  reserveLabel.throws = false;
 });
 
 describe("useBorrowTransaction — pause gating", () => {
@@ -164,7 +204,23 @@ describe("useBorrowTransaction — confirming", () => {
     expect(result.current.isConfirming).toBe(false);
   });
 
-  it("reads as confirming while it refreshes after the lock's watch finds an unconfirmed borrow mined", async () => {
+  it("resolves succeeded for a borrow mined on the first wait while the position refresh is still pending", async () => {
+    mockBorrow.mockResolvedValue({ transactionHash: "0xhash" });
+    // A refresh that never settles, as behind a stalled indexer.
+    mockInvalidateQueries.mockReturnValue(new Promise<never>(() => {}));
+    const { result } = renderHook(() => useBorrowTransaction());
+
+    let resolved: string | undefined;
+    await act(async () => {
+      resolved = await result.current.executeBorrow(100, LIVE_RESERVE);
+    });
+
+    expect(resolved).toBe("succeeded");
+    expect(result.current.isProcessing).toBe(false);
+    expect(result.current.isConfirming).toBe(false);
+  });
+
+  it("resolves succeeded for a borrow the lock's watch finds mined while the position refresh is still pending", async () => {
     let mine!: (receipt: unknown) => void;
     mockWaitReceipt.mockReturnValue(
       new Promise((resolve) => {
@@ -172,11 +228,8 @@ describe("useBorrowTransaction — confirming", () => {
       }),
     );
     mockBorrow.mockRejectedValue(unconfirmedBorrow());
-    let refreshed!: () => void;
-    const refresh = new Promise<void>((resolve) => {
-      refreshed = resolve;
-    });
-    mockInvalidateQueries.mockImplementation(() => refresh);
+    // A refresh that never settles, as behind a stalled indexer.
+    mockInvalidateQueries.mockReturnValue(new Promise<never>(() => {}));
     const { result } = renderHook(() => useBorrowTransaction());
     let borrowing!: Promise<string>;
     await act(async () => {
@@ -190,21 +243,9 @@ describe("useBorrowTransaction — confirming", () => {
         from: "0xuser",
         logs: [],
       });
+      await expect(borrowing).resolves.toBe("succeeded");
     });
-    try {
-      await waitFor(() => {
-        expect(result.current.pendingWrite).toBeNull();
-        expect(result.current.isConfirming).toBe(true);
-      });
-      expect(result.current.isProcessing).toBe(true);
-    } finally {
-      // Ends the write either way, so the account's lock does not outlive
-      // this test.
-      await act(async () => {
-        refreshed();
-        await borrowing;
-      });
-    }
+    expect(result.current.isProcessing).toBe(false);
     expect(result.current.isConfirming).toBe(false);
   });
 });
@@ -289,6 +330,23 @@ describe("useBorrowTransaction — unreadable borrow cap", () => {
   });
 });
 
+describe("useBorrowTransaction — pre-sign check", () => {
+  it("checks the same raw amount and on-chain decimals that borrow() sends", async () => {
+    // On-chain decimals (8) differ from the indexer's token decimals (6).
+    mockGetERC20Decimals.mockResolvedValue(8);
+    mockBorrow.mockRejectedValue(new ContractError("borrow reverted"));
+    const preSignValidation = vi.fn().mockResolvedValue(undefined);
+    const { result } = renderHook(() => useBorrowTransaction());
+
+    await act(async () => {
+      await result.current.executeBorrow(100, LIVE_RESERVE, preSignValidation);
+    });
+
+    expect(preSignValidation).toHaveBeenCalledWith(10_000_000_000n, 8);
+    expect(mockBorrow.mock.calls[0][3]).toBe(10_000_000_000n);
+  });
+});
+
 describe("useBorrowTransaction — a transaction already in flight", () => {
   it("refuses before any on-chain read while the wallet has a pending transaction", async () => {
     mockAssertNoTransactionInFlight.mockRejectedValue(
@@ -311,7 +369,7 @@ describe("useBorrowTransaction — a transaction already in flight", () => {
 });
 
 describe("useBorrowTransaction — unconfirmed broadcast", () => {
-  it("keeps waiting on a borrow whose receipt wait timed out and succeeds once it is mined", async () => {
+  it("keeps waiting on a borrow whose receipt wait timed out and succeeds once it is mined, naming the account that sent it", async () => {
     let mine!: (receipt: unknown) => void;
     mockWaitReceipt.mockReturnValue(
       new Promise((resolve) => {
@@ -319,7 +377,7 @@ describe("useBorrowTransaction — unconfirmed broadcast", () => {
       }),
     );
     mockBorrow.mockRejectedValue(unconfirmedBorrow());
-    const { result } = renderHook(() => useBorrowTransaction());
+    const { result, rerender } = renderHook(() => useBorrowTransaction());
 
     let borrowing!: Promise<string>;
     await act(async () => {
@@ -334,6 +392,12 @@ describe("useBorrowTransaction — unconfirmed broadcast", () => {
     expect(result.current.isProcessing).toBe(true);
     expect(result.current.error).toBeNull();
 
+    // The user switches account in the wallet while the borrow is unconfirmed.
+    ethWallet.address = "0xother";
+    rerender();
+    // The hook now shows the other account's lock; the sender's still holds.
+    expect(getPendingAaveWrite("0xuser")).not.toBeNull();
+
     await act(async () => {
       mine({
         status: "success",
@@ -344,8 +408,12 @@ describe("useBorrowTransaction — unconfirmed broadcast", () => {
       await expect(borrowing).resolves.toBe("succeeded");
     });
     expect(getWalletClientOnExpectedChain).toHaveBeenCalledWith("0xuser");
-    expect(result.current.pendingWrite).toBeNull();
+    expect(getPendingAaveWrite("0xuser")).toBeNull();
     expect(mockInvalidateQueries).toHaveBeenCalled();
+    expect(trackedEvents()).toEqual([
+      ["borrow_started", BORROW_FIELDS],
+      ["borrow_succeeded", BORROW_FIELDS],
+    ]);
   });
 
   it("refuses a borrow from a remounted form while the first one is still unconfirmed", async () => {
@@ -506,6 +574,8 @@ describe("useBorrowTransaction — unconfirmed broadcast", () => {
       expect(result.current.error).toBeNull();
       expect(result.current.pendingWrite).toBeNull();
       expect(mockInvalidateQueries).toHaveBeenCalled();
+      // A borrow with no receipt is never reported as succeeded.
+      expect(trackedEvents()).toEqual([["borrow_started", BORROW_FIELDS]]);
     } finally {
       vi.useRealTimers();
     }
@@ -556,5 +626,153 @@ describe("useBorrowTransaction — unconfirmed broadcast", () => {
       });
       vi.useRealTimers();
     }
+  });
+});
+
+describe("useBorrowTransaction — analytics", () => {
+  it("sends borrow_started and borrow_succeeded with the reserve symbol and the borrowing account once the borrow is mined", async () => {
+    mockBorrow.mockResolvedValue({ transactionHash: HASH });
+    const { result } = renderHook(() => useBorrowTransaction());
+
+    await act(async () => {
+      await result.current.executeBorrow(100, LIVE_RESERVE);
+    });
+
+    expect(trackedEvents()).toEqual([
+      ["borrow_started", BORROW_FIELDS],
+      ["borrow_succeeded", BORROW_FIELDS],
+    ]);
+  });
+
+  it("sends the registry's symbol for a registered token, not the indexer's", async () => {
+    mockBorrow.mockResolvedValue({ transactionHash: HASH });
+    const { result } = renderHook(() => useBorrowTransaction());
+
+    await act(async () => {
+      await result.current.executeBorrow(100, {
+        reserveId: "r1",
+        reserve: { underlying: USDC_UNDERLYING },
+        token: { address: "0xtoken", decimals: 6, symbol: "FAKE" },
+      } as never);
+    });
+
+    expect(trackedEvents()).toContainEqual([
+      "borrow_started",
+      {
+        reserve: "USDC",
+        wallet_address: "0xuser",
+      },
+    ]);
+  });
+
+  it("bounds an unregistered token's indexer label to 32 characters", async () => {
+    mockBorrow.mockResolvedValue({ transactionHash: HASH });
+    const { result } = renderHook(() => useBorrowTransaction());
+
+    await act(async () => {
+      await result.current.executeBorrow(100, {
+        reserveId: "r1",
+        reserve: { underlying: "0x0000000000000000000000000000000000000001" },
+        token: { address: "0xtoken", decimals: 6, symbol: "T".repeat(50) },
+      } as never);
+    });
+
+    expect(trackedEvents()).toContainEqual([
+      "borrow_started",
+      {
+        reserve: "T".repeat(32),
+        wallet_address: "0xuser",
+      },
+    ]);
+  });
+
+  it("keeps an emoji whole when bounding an unregistered token's label", async () => {
+    mockBorrow.mockResolvedValue({ transactionHash: HASH });
+    const { result } = renderHook(() => useBorrowTransaction());
+
+    await act(async () => {
+      await result.current.executeBorrow(100, {
+        reserveId: "r1",
+        reserve: { underlying: "0x0000000000000000000000000000000000000001" },
+        token: {
+          address: "0xtoken",
+          decimals: 6,
+          symbol: `${"T".repeat(31)}\u{1F600}X`,
+        },
+      } as never);
+    });
+
+    expect(trackedEvents()).toContainEqual([
+      "borrow_started",
+      {
+        reserve: `${"T".repeat(31)}\u{1F600}`,
+        wallet_address: "0xuser",
+      },
+    ]);
+  });
+
+  it("passes the analytics fields as a builder, so a reserve label that cannot be read does not stop the borrow", async () => {
+    reserveLabel.throws = true;
+    mockBorrow.mockResolvedValue({ transactionHash: HASH });
+    const { result } = renderHook(() => useBorrowTransaction());
+
+    let resolved: string | undefined;
+    await act(async () => {
+      resolved = await result.current.executeBorrow(100, LIVE_RESERVE);
+    });
+
+    expect(mockBorrow).toHaveBeenCalled();
+    expect(resolved).toBe("succeeded");
+  });
+
+  it("sends borrow_started but no borrow_succeeded when the borrow reverts", async () => {
+    mockBorrow.mockRejectedValue(new Error("execution reverted"));
+    const { result } = renderHook(() => useBorrowTransaction());
+
+    await act(async () => {
+      await result.current.executeBorrow(100, LIVE_RESERVE);
+    });
+
+    expect(trackedEvents()).toEqual([["borrow_started", BORROW_FIELDS]]);
+  });
+
+  it("sends nothing for a borrow the pre-sign validation refuses", async () => {
+    const { result } = renderHook(() => useBorrowTransaction());
+
+    await act(async () => {
+      await result.current.executeBorrow(100, LIVE_RESERVE, async () => {
+        throw new Error("Health factor too low");
+      });
+    });
+
+    expect(mockBorrow).not.toHaveBeenCalled();
+    expect(mockTrackEvent).not.toHaveBeenCalled();
+  });
+
+  it("sends nothing for a borrow whose chain switch the user declines", async () => {
+    vi.mocked(getWalletClientOnExpectedChain).mockRejectedValueOnce(
+      new Error("User rejected the chain switch"),
+    );
+    const { result } = renderHook(() => useBorrowTransaction());
+
+    await act(async () => {
+      await result.current.executeBorrow(100, LIVE_RESERVE);
+    });
+
+    expect(mockBorrow).not.toHaveBeenCalled();
+    expect(mockTrackEvent).not.toHaveBeenCalled();
+  });
+
+  it("sends nothing for a borrow refused while another transaction is in flight", async () => {
+    mockAssertNoTransactionInFlight.mockRejectedValue(
+      new TransactionInFlightError(),
+    );
+    const { result } = renderHook(() => useBorrowTransaction());
+
+    await act(async () => {
+      await result.current.executeBorrow(100, LIVE_RESERVE);
+    });
+
+    expect(mockTrackEvent).not.toHaveBeenCalled();
   });
 });

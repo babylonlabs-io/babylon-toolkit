@@ -14,21 +14,27 @@ export interface LiquidationGroup {
   /** The price at which the group's position reaches health factor 1. */
   liquidationPrice: number;
   /**
-   * The price the group's seizure and repayment are worked out at:
-   * `liquidationPrice`, or the lower market price when BTC is already below
-   * that trigger.
+   * The trigger price, or the live price for a group below its trigger.
    */
   executionPrice: number;
+  /**
+   * The BTC price for the estimates on a path group: the trigger for a full
+   * seizure, or the price at the expected health factor for a partial one.
+   * Absent on a group below its trigger, which uses `executionPrice`.
+   */
+  valuationPrice?: number;
   distancePct: number;
   targetSeizureBtc: number;
   overSeizureBtc: number;
   /**
-   * Every remaining vault is seized. On the path the liquidator repays all the
-   * debt. After a gap any debt the seized BTC can't cover is written off, so
-   * `debtRepaid` can be less than the debt and `debtRemainingAfter` still 0.
+   * Every remaining vault is seized. The Spoke writes off any debt that the
+   * seized BTC cannot cover.
    */
   isFullLiquidation: boolean;
-  /** Aave close-factor portion (fair amount) */
+  /**
+   * The part of the repayment that the target seizure covers. On a full path
+   * group this is the whole repayment.
+   */
   debtToRepay: number;
   liquidatorProfitUsd: number;
   /** Total debt cleared this group */
@@ -43,6 +49,7 @@ export interface LiquidationGroup {
 
 export type WarningType =
   | "urgent"
+  | "wbtc-debt"
   | "cliff"
   | "reorder"
   | "dust"
@@ -68,6 +75,7 @@ export interface CalculatorParams {
    */
   btcPrice: number;
   totalDebtUsd: number;
+  hasWbtcDebt?: boolean;
   vaults: Vault[];
   CF: number;
   /** Split target health factor (`VaultSplitParams.THF`) */

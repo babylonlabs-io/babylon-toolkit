@@ -178,9 +178,17 @@ Sentry.init({
     };
 
     const exception = hint?.originalException as { code?: string };
+    const revealTags = [
+      event.tags?.revealPhase,
+      event.tags?.revealCauses,
+    ].filter((tag): tag is string => typeof tag === "string");
 
-    if (exception?.code) {
-      event.fingerprint = ["{{ default }}", exception.code];
+    if (exception?.code || revealTags.length > 0) {
+      event.fingerprint = [
+        "{{ default }}",
+        ...(exception?.code ? [exception.code] : []),
+        ...revealTags,
+      ];
     }
 
     return scrubSentryEvent(event);

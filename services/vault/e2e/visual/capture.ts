@@ -54,6 +54,7 @@ import {
   LIQUIDATION_SMALL_POSITION_STOP,
   LIQUIDATION_SMALL_POSITION_TOOLTIP_STOP,
   LIQUIDATION_TOUR_STOPS,
+  LOAN_NOTICE_STOPS,
   LOAN_PICKER_STOPS,
   PROVIDER_COLUMNS_STOP,
   RISK_PRICE_RAIL_STOPS,
@@ -63,6 +64,7 @@ import {
   VISUAL_TARGETS,
   VISUAL_VIEWPORTS,
   WAITLIST_DIALOG_STOPS,
+  WBTC_NOTICE_STOPS,
   WITHDRAW_RISK_STOPS,
 } from "./targets";
 
@@ -455,6 +457,7 @@ export async function ensureOutputDir(): Promise<void> {
     ...[
       ...Object.values(BORROW_HINT_STOPS),
       ACTIVE_LOAN_STOP,
+      ...Object.values(LOAN_NOTICE_STOPS).flatMap(Object.values),
       ...Object.values(LOAN_PICKER_STOPS).flatMap(Object.values),
       PROVIDER_COLUMNS_STOP,
       ...Object.values(RISK_PRICE_RAIL_STOPS),
@@ -473,6 +476,7 @@ export async function ensureOutputDir(): Promise<void> {
       ...Object.values(DEPOSIT_PROGRESS_STOPS),
       DEPOSIT_SPLIT_MINIMUM_STOP,
       ...DEPOSIT_FLOW_STEPS.map(depositProgressStepStop),
+      ...Object.values(WBTC_NOTICE_STOPS),
       LIQUIDATION_CHART_STOP,
       LIQUIDATION_SMALL_POSITION_STOP,
       LIQUIDATION_SMALL_POSITION_TOOLTIP_STOP,

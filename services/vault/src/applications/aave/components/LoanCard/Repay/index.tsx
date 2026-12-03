@@ -10,6 +10,7 @@ import {
   Button,
   Callout,
   Heading,
+  Loader,
   SubSection,
 } from "@babylonlabs-io/core-ui";
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -277,7 +278,7 @@ export function Repay() {
   // priority first: why repaying is unavailable (so it matches the button),
   // then a current input/validation error (only once the balance is known, so
   // we never surface a misleading verdict computed against a still-loading 0,
-  // and not while a repay is in flight: the debt refreshes before the amount
+  // and not while a repay is in flight: the debt can refresh before the amount
   // clears, so the verdict is stale),
   // then the last failed transaction or the last outcome that is not a
   // failure, the submit-time refetch failure, a
@@ -425,13 +426,24 @@ export function Repay() {
         className="mt-6 max-md:order-2"
         data-testid="repay-submit-button"
       >
-        {isRepayUnavailable
-          ? COPY.loans.repay.unavailable
-          : unconfirmedWrite || isConfirming
-            ? COPY.common.confirming
-            : isProcessing || isSubmitting || pendingWrite
-              ? COPY.loans.repay.processing
-              : buttonText}
+        {isRepayUnavailable ? (
+          COPY.loans.repay.unavailable
+        ) : unconfirmedWrite ||
+          isConfirming ||
+          isProcessing ||
+          isSubmitting ||
+          pendingWrite ? (
+          <span className="flex items-center justify-center gap-2">
+            <Loader size={16} className="text-accent-contrast" />
+            <span>
+              {unconfirmedWrite || isConfirming
+                ? COPY.common.confirming
+                : COPY.loans.repay.processing}
+            </span>
+          </span>
+        ) : (
+          buttonText
+        )}
       </Button>
 
       {/* Single status callout (validation / transaction / balance warning),

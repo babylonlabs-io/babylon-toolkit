@@ -204,6 +204,20 @@ describe("Connect current wallet requirements", () => {
     expect(wallet.disconnect).toHaveBeenCalledExactlyOnceWith();
   });
 
+  it("offers Bitcoin in the Ethereum-only menu and opens the Bitcoin wallet list", () => {
+    wallet.btcConnected = false;
+
+    render(<Connect />);
+    fireEvent.click(screen.getByTestId("wallet-menu-trigger"));
+    const connectBitcoin = screen.getByTestId("wallet-menu-connect-btc");
+    expect(connectBitcoin).toHaveTextContent(COPY.wallet.btcAction.connect);
+
+    fireEvent.click(connectBitcoin);
+
+    expect(wallet.open).toHaveBeenCalledExactlyOnceWith("BTC");
+    expect(wallet.disconnect).not.toHaveBeenCalled();
+  });
+
   it("still requires consent for an Ethereum-only session", () => {
     wallet.btcConnected = false;
     wallet.confirmed = false;
@@ -233,18 +247,25 @@ describe("Connect current wallet requirements", () => {
 
     fireEvent.click(screen.getByTestId("wallet-menu-trigger"));
     expect(screen.getByText("Ethereum Wallet")).toBeInTheDocument();
+    expect(
+      screen.queryByTestId("wallet-menu-connect-btc"),
+    ).not.toBeInTheDocument();
     fireEvent.click(screen.getByTestId("wallet-menu-unlock"));
 
     expect(wallet.unlock).toHaveBeenCalledTimes(1);
+    expect(wallet.open).not.toHaveBeenCalled();
     expect(wallet.disconnect).not.toHaveBeenCalled();
   });
 
-  it("hides the unlock entry when Bitcoin is not locked", () => {
+  it("offers no Bitcoin entry when Bitcoin is connected and unlocked", () => {
     render(<Connect />);
     fireEvent.click(screen.getByTestId("wallet-menu-trigger"));
 
     expect(screen.getByText("Bitcoin Wallet")).toBeInTheDocument();
     expect(screen.queryByTestId("wallet-menu-unlock")).not.toBeInTheDocument();
+    expect(
+      screen.queryByTestId("wallet-menu-connect-btc"),
+    ).not.toBeInTheDocument();
   });
 
   it("keeps the location restriction for Ethereum-only sessions", () => {

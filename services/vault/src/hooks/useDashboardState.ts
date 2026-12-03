@@ -35,6 +35,16 @@ import {
 export type { CollateralVaultEntry };
 
 export function useDashboardState(connectedAddress: string | undefined) {
+  const { activatingVaults, clearActivatingVault } = useActivatingVaults();
+  const isActivationPending = useMemo(() => {
+    const connected = connectedAddress?.toLowerCase();
+    return (
+      !!connected &&
+      Array.from(activatingVaults.values()).some(
+        (entry) => entry.depositorEthAddress?.toLowerCase() === connected,
+      )
+    );
+  }, [activatingVaults, connectedAddress]);
   const {
     position,
     collateralBtc,
@@ -47,7 +57,7 @@ export function useDashboardState(connectedAddress: string | undefined) {
     error: positionError,
     isPositionUnavailable,
     refetch: refetchPosition,
-  } = useAaveUserPosition(connectedAddress);
+  } = useAaveUserPosition(connectedAddress, isActivationPending);
 
   const { borrowedAssets, hasLoans } = useAaveBorrowedAssets({
     position,
@@ -63,25 +73,24 @@ export function useDashboardState(connectedAddress: string | undefined) {
     isLoading: isBorrowCapacityLoading,
     error: borrowCapacityError,
   } = useVaultSplitParams();
-  const { availableToBorrowUsd } = calculateBorrowCapacityUsd({
+  const borrowCapacityParams = {
     collateralValueUsd,
     currentDebtUsd: debtValueUsd,
     liquidationThresholdBps: borrowSplitParams
       ? Math.round(borrowSplitParams.CF * BPS_SCALE)
       : 0,
-  });
-
-  // Borrow is offered only with at least a cent of headroom. A fully-borrowed
-  // position leaves sub-cent dust here (float / HF buffer), which must not
-  // enable the Borrow CTA. While capacity is loading/errored this is 0 → false,
-  // the safe default.
-  const canBorrow = availableToBorrowUsd >= MIN_BORROWABLE_USD;
+  };
+  const { availableToBorrowUsd } =
+    calculateBorrowCapacityUsd(borrowCapacityParams);
+  // Let users open the form when only Safe mode off has capacity.
+  const canBorrow =
+    calculateBorrowCapacityUsd({ ...borrowCapacityParams, safeMode: false })
+      .availableToBorrowUsd >= MIN_BORROWABLE_USD;
 
   const { findProvider } = useVaultProviders(undefined, {
     requireCompleteKeeperRoster: false,
   });
   const { reorderedOrder, clearReorderedOrder } = useReorderOverride();
-  const { activatingVaults, clearActivatingVault } = useActivatingVaults();
 
   const { pendingVaults } = usePendingVaults();
   const pendingWithdrawVaultIds = useMemo(() => {
@@ -118,20 +127,20 @@ export function useDashboardState(connectedAddress: string | undefined) {
     [rawCollateralVaults],
   );
 
-  // Optimistic "Activating…" rows: just-activated vaults the indexer hasn't
-  // ingested yet. Excludes any vault already present in the indexer entries so
-  // we never duplicate a row once it lands, and any entry that belongs to a
-  // different depositor address so switching wallets during the optimistic
-  // window can't leak one account's activating vault onto another's dashboard.
+  // Settled rows still confirm that the indexer has seen the activation.
+  const indexedVaultIds = useMemo(
+    () =>
+      new Set(position?.collaterals.map((row) => row.vaultId.toLowerCase())),
+    [position?.collaterals],
+  );
+
+  // Show only this account's activations that the indexer has not returned.
   const activatingEntries = useMemo((): CollateralVaultEntry[] => {
     if (activatingVaults.size === 0) return [];
     const connected = connectedAddress?.toLowerCase();
-    const indexedIds = new Set(
-      rawCollateralVaults.map((v) => v.vaultId.toLowerCase()),
-    );
     if (!connected) return [];
     return Array.from(activatingVaults.values())
-      .filter((entry) => !indexedIds.has(entry.vaultId.toLowerCase()))
+      .filter((entry) => !indexedVaultIds.has(entry.vaultId.toLowerCase()))
       .filter((entry) => entry.depositorEthAddress?.toLowerCase() === connected)
       .map((entry): CollateralVaultEntry => {
         const provider = findProvider?.(entry.providerAddress ?? "");
@@ -151,14 +160,9 @@ export function useDashboardState(connectedAddress: string | undefined) {
           liquidationIndex: Number.MAX_SAFE_INTEGER,
         };
       });
-  }, [activatingVaults, rawCollateralVaults, findProvider, connectedAddress]);
+  }, [activatingVaults, indexedVaultIds, findProvider, connectedAddress]);
 
-  // Displayed entries. Normally in chain order; right after a reorder,
-  // `reorderedOrder` holds the submitted order so the new order (and each row's
-  // ordinal) shows immediately. Falls back to the chain order once the
-  // override no longer matches the vault set, which covers the active rows
-  // alone. Withdrawing rows, then optimistic activating rows, are appended
-  // after, until the indexer reflects them.
+  // Apply the submitted order. Keep withdrawals and new activations last.
   const collateralVaults = useMemo(
     (): CollateralVaultEntry[] => [
       ...sortByReorderedOverride(activeCollateralVaults, reorderedOrder),
@@ -183,19 +187,13 @@ export function useDashboardState(connectedAddress: string | undefined) {
     }
   }, [activeCollateralVaults, reorderedOrder, clearReorderedOrder]);
 
-  // Drop each activating override once the indexer reflects that vault, so the
-  // optimistic row hands off to the real indexer-driven row without duplicating.
   useEffect(() => {
-    if (activatingVaults.size === 0) return;
-    const indexedIds = new Set(
-      rawCollateralVaults.map((v) => v.vaultId.toLowerCase()),
-    );
     for (const entry of activatingVaults.values()) {
-      if (indexedIds.has(entry.vaultId.toLowerCase())) {
+      if (indexedVaultIds.has(entry.vaultId.toLowerCase())) {
         clearActivatingVault(entry.vaultId);
       }
     }
-  }, [rawCollateralVaults, activatingVaults, clearActivatingVault]);
+  }, [indexedVaultIds, activatingVaults, clearActivatingVault]);
 
   // Net the optimistic deltas against the chain snapshot: add the activations it
   // does not include yet, subtract the withdrawals it still counts. Both filters

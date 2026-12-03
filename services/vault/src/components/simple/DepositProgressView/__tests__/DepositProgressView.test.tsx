@@ -1,4 +1,10 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { COPY } from "@/copy";
@@ -38,10 +44,11 @@ vi.mock("@/context/wallet", () => ({
   useBTCWallet: () => mockBtcWalletState,
 }));
 
-// The pre-sign unlock CTA delegates to useBtcWalletUnlock; mock it so this
-// suite stays focused on DepositProgressView's rendering. `isUnlocking: false`
-// drives the steady "Unlock wallet" label; the hook's reconnect/logging
-// behavior is its own concern.
+// The pre-sign unlock CTA and the lock notice's own action both delegate to
+// useBtcWalletUnlock; mock it so this suite stays focused on
+// DepositProgressView's rendering. `isUnlocking: false` drives the steady
+// "Unlock wallet" label; the hook's reconnect/logging behavior is its own
+// concern.
 const mockUnlock = vi.hoisted(() => vi.fn());
 vi.mock("@/hooks/useBtcWalletUnlock", () => ({
   useBtcWalletUnlock: () => ({ unlock: mockUnlock, isUnlocking: false }),
@@ -716,6 +723,173 @@ describe("DepositProgressView", () => {
     });
   });
 
+  describe("error secondary action", () => {
+    const secondary = (overrides: { disabled?: boolean } = {}) => ({
+      label: "Withdraw",
+      explanation: "Withdrawing cancels this deposit.",
+      onClick: vi.fn(),
+      disabled: overrides.disabled ?? false,
+    });
+
+    it("renders only Retry when no secondary action is given", () => {
+      render(
+        <DepositProgressView
+          {...baseProps}
+          currentStep={DepositFlowStep.ACTIVATE_VAULT}
+          error={{ title: "Activation failed", body: "boom" }}
+          onRetry={vi.fn()}
+        />,
+      );
+
+      expect(
+        screen.queryByRole("button", { name: "Withdraw" }),
+      ).not.toBeInTheDocument();
+      expect(
+        screen.getByRole("button", {
+          name: COPY.deposit.progress.buttons.retry,
+        }),
+      ).toBeInTheDocument();
+    });
+
+    it("places the secondary action before Retry, with its explanation describing it", () => {
+      render(
+        <DepositProgressView
+          {...baseProps}
+          currentStep={DepositFlowStep.ACTIVATE_VAULT}
+          error={{ title: "Activation failed", body: "boom" }}
+          onRetry={vi.fn()}
+          errorSecondaryAction={secondary()}
+        />,
+      );
+
+      const secondaryButton = screen.getByRole("button", { name: "Withdraw" });
+      const retry = screen.getByRole("button", {
+        name: COPY.deposit.progress.buttons.retry,
+      });
+      expect(secondaryButton).toHaveTextContent("Withdraw");
+      expect(
+        secondaryButton.compareDocumentPosition(retry) &
+          Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+      expect(secondaryButton).toHaveAccessibleDescription(
+        "Withdrawing cancels this deposit.",
+      );
+    });
+
+    it("runs only the secondary handler when the secondary action is clicked", () => {
+      const onRetry = vi.fn();
+      const onClose = vi.fn();
+      const action = secondary();
+      render(
+        <DepositProgressView
+          {...baseProps}
+          currentStep={DepositFlowStep.ACTIVATE_VAULT}
+          error={{ title: "Activation failed", body: "boom" }}
+          onRetry={onRetry}
+          onClose={onClose}
+          errorSecondaryAction={action}
+        />,
+      );
+
+      fireEvent.click(screen.getByRole("button", { name: "Withdraw" }));
+
+      expect(action.onClick).toHaveBeenCalledTimes(1);
+      expect(onRetry).not.toHaveBeenCalled();
+      expect(onClose).not.toHaveBeenCalled();
+    });
+
+    it("disables both the secondary action and Retry while either is in flight", () => {
+      render(
+        <DepositProgressView
+          {...baseProps}
+          currentStep={DepositFlowStep.ACTIVATE_VAULT}
+          error={{ title: "Activation failed", body: "boom" }}
+          onRetry={vi.fn()}
+          errorSecondaryAction={secondary({ disabled: true })}
+        />,
+      );
+
+      expect(screen.getByRole("button", { name: "Withdraw" })).toBeDisabled();
+      expect(
+        screen.getByRole("button", {
+          name: COPY.deposit.progress.buttons.retry,
+        }),
+      ).toBeDisabled();
+    });
+
+    it("ignores the secondary action without an error", () => {
+      render(
+        <DepositProgressView
+          {...baseProps}
+          currentStep={DepositFlowStep.ACTIVATE_VAULT}
+          onRetry={vi.fn()}
+          errorSecondaryAction={secondary()}
+        />,
+      );
+
+      expect(
+        screen.queryByRole("button", { name: "Withdraw" }),
+      ).not.toBeInTheDocument();
+      expect(
+        screen.queryByText("Withdrawing cancels this deposit."),
+      ).not.toBeInTheDocument();
+    });
+
+    it("ignores the secondary action when the error has no retry", () => {
+      render(
+        <DepositProgressView
+          {...baseProps}
+          currentStep={DepositFlowStep.ACTIVATE_VAULT}
+          error={{ title: "Activation failed", body: "boom" }}
+          errorSecondaryAction={secondary()}
+        />,
+      );
+
+      expect(
+        screen.queryByRole("button", { name: "Withdraw" }),
+      ).not.toBeInTheDocument();
+    });
+
+    it("ignores the secondary action on a device-disconnected error, which offers Reconnect", () => {
+      render(
+        <DepositProgressView
+          {...baseProps}
+          currentStep={DepositFlowStep.ACTIVATE_VAULT}
+          error={COPY.deposit.errors.deviceDisconnected}
+          onRetry={vi.fn()}
+          errorSecondaryAction={secondary()}
+        />,
+      );
+
+      expect(
+        screen.queryByRole("button", { name: "Withdraw" }),
+      ).not.toBeInTheDocument();
+      expect(
+        screen.getByRole("button", {
+          name: COPY.deposit.ledger.reconnectButton,
+        }),
+      ).toBeInTheDocument();
+    });
+
+    it("ignores the secondary action before the flow has started", () => {
+      render(
+        <DepositProgressView
+          {...baseProps}
+          started={false}
+          onSign={vi.fn()}
+          currentStep={DepositFlowStep.ACTIVATE_VAULT}
+          error={{ title: "Activation failed", body: "boom" }}
+          onRetry={vi.fn()}
+          errorSecondaryAction={secondary()}
+        />,
+      );
+
+      expect(
+        screen.queryByRole("button", { name: "Withdraw" }),
+      ).not.toBeInTheDocument();
+    });
+  });
+
   describe("complete state", () => {
     it("hides all groups and fills the progress bar on completion", () => {
       render(
@@ -1037,6 +1211,24 @@ describe("DepositProgressView", () => {
 
       expect(mockUnlock).toHaveBeenCalledTimes(1);
       expect(onSign).not.toHaveBeenCalled();
+    });
+
+    it("offers an Unlock wallet action on the lock notice once signing has started", () => {
+      mockBtcWalletState.locked = true;
+      render(
+        <DepositProgressView
+          {...baseProps}
+          isProcessing
+          currentStep={DepositFlowStep.SIGN_PAYOUTS}
+        />,
+      );
+
+      const notice = screen
+        .getByText("Bitcoin wallet is locked")
+        .closest('[role="alert"]') as HTMLElement;
+      expect(
+        within(notice).getByRole("button", { name: "Unlock wallet" }),
+      ).toBeEnabled();
     });
   });
 

@@ -15,9 +15,13 @@ import { BrowserRouter } from "react-router";
 import GlobalError from "@/components/pages/global-error";
 import { initSpeculosTransportForE2E } from "@/e2e/speculosTransportBootstrap";
 import { logger } from "@/infrastructure";
-import { reportAnalyticsConfigError } from "@/infrastructure/analytics";
+import {
+  captureAttribution,
+  reportAnalyticsConfigError,
+} from "@/infrastructure/analytics";
 import Providers from "@/providers";
 import { Router } from "@/router";
+import { captureReferredVaultProvider } from "@/utils/captureReferredVaultProvider";
 import { reloadForStaleDeploy } from "@/utils/lazyWithRetry";
 
 import "@/globals.css";
@@ -29,6 +33,14 @@ initEccLib(ecc);
 
 // After Sentry starts: env.ts runs too early to report this itself.
 reportAnalyticsConfigError();
+
+// Before the first render: a redirect in the router would drop the landing
+// URL's campaign parameters. Reads no cookie.
+captureAttribution();
+
+// After attribution, which must read the landing URL untouched: this removes
+// `?vp=` from the address bar once the provider is stored.
+captureReferredVaultProvider();
 
 // Vite fires this on a dynamic-import preload failure (stale chunk 404 after a
 // redeploy) — trigger the bounded one-shot reload. No preventDefault: letting

@@ -18,7 +18,7 @@
  *
  * `--eth-only` connects the Ethereum wallet ALONE, the way a depositor with no Bitcoin wallet reaches
  * the app (#2228). It covers the Ethereum-side actions — connect, borrow, repay, repay-all, multi-hub,
- * withdraw — and is refused for anything that signs with Bitcoin, including `--pegin-first`:
+ * withdraw, reorder — and is refused for anything that signs with Bitcoin, including `--pegin-first`:
  *
  *   pnpm --filter vault run e2e:cli --yes \
  *     --target=localhost --network=devnet --btc=unisat --eth=metamask --eth-only --action=borrow
@@ -104,6 +104,15 @@
  * Every mode checks on chain that the account sent exactly one transaction. Run it on
  * `--target=localhost` to test local app code (see actions/nonceTooLow.ts).
  *
+ * Borrow also accepts `--precision-probe`, which types the borrow amount key by key with one digit past
+ * the token's on-chain precision (`1.5` USDC is typed as `1.5000009`). The box must drop that digit
+ * before anything is signed, and the mined borrow must sign exactly the amount the box shows, in the
+ * token's base units. It needs a plain decimal amount (not `--borrow-amount=max`, not `1e-3`) within the
+ * token's precision, and cannot be combined with `--inject-nonce-too-low` or `--inject-reorg`. The CLI
+ * checks the amount before the browser opens when it can read the reserve list; otherwise the borrow
+ * action checks it, after any `--pegin-first` peg-in. Run it on
+ * `--target=localhost` to test local app code (see actions/borrowPrecision.ts).
+ *
  * Every borrow and repay checks that the app reports the write only once it is three blocks deep: the
  * app reads the chain at that depth before the success screen, and the button reads "Confirming..."
  * whenever the app had to wait for it. Borrow and repay also accept `--inject-reorg=<mode>`, which makes the app's RPC show the
@@ -140,6 +149,17 @@
  * pegin → borrow → repay → withdraw cycle. `--withdraw-all` releases every selectable vault (default = a
  * single vault, keeping the position alive).
  *
+ * Reorder walks #2827 on the /vaults Reorder dialog: it moves the second BTC Vault up and checks the
+ * network fee does not read as zero, rejects the reorder in MetaMask's own window (which must show
+ * "Transaction failed" with nothing sent), closes and reopens the dialog (which must no longer show that
+ * failure), then moves the vault up again, confirms, and checks on chain that the first two BTC Vaults
+ * swapped. It needs two active BTC Vaults: the CLI reads the position first and refuses a run that is
+ * short, unless `--pegin-first`, which then pegs in only what is missing — a two-vault split from 0, a
+ * single vault from 1 — honoring `--amount` / `--vp` (the deposit type comes from the position, so
+ * `--split` is refused). It sends one Sepolia transaction, plus a whole peg-in with `--pegin-first`, so
+ * NEVER run it without an explicit go-ahead. Run it on `--target=localhost` to test local app code (see
+ * actions/reorder.ts).
+ *
  * Reclaim sweeps the depositor-claim reserve (PegIn output 1) of a settled vault back to the depositor —
  * one BTC signature, no Ethereum transaction. It is offered only once the withdrawal has settled on
  * Bitcoin (PegIn output 0 spent, six confirmations deep), because the reserve funds the depositor's
@@ -167,12 +187,18 @@
  */
 import { createInterface, type Interface } from "node:readline/promises";
 
+import { buildPrecisionProbe } from "./actions/borrowPrecision";
 import {
   PEGIN_PSBT_EXTRAS_WALLET_LABELS,
   supportsPeginPsbtExtras,
 } from "./actions/peginWalletPsbtInjection";
 import {
+  MIN_REORDER_VAULTS,
+  notEnoughReorderVaultsMessage,
+} from "./actions/reorder";
+import {
   describeReserve,
+  fetchActiveVaultCount,
   fetchBorrowableReserves,
   findMultiHubTokens,
   matchReserve,
@@ -265,6 +291,7 @@ const ETH_ONLY_ACTIONS: readonly ActionId[] = [
   "repay-all",
   "multi-hub",
   "withdraw",
+  "reorder",
 ];
 
 /** Refuse a value-taking flag passed bare, rather than reading it as "not supplied". */
@@ -592,6 +619,47 @@ async function resolveConfig(
           ])) === "repay";
     }
 
+    // Reorder needs two active BTC Vaults. `--pegin-first` pegs in only what is missing, so the deposit
+    // type comes from the position: read here, before the deposit minimum below (which depends on it),
+    // with the same pre-browser address derivation as the repay token check. Not best-effort: the read
+    // decides whether BTC is spent.
+    let reorderSplit = false;
+    if (action === "reorder") {
+      if (flags.split !== undefined)
+        throw new Error(
+          "reorder picks the deposit type from the position (a two-vault split from 0 BTC Vaults, a single vault from 1); drop --split.",
+        );
+      const vaultCount = await fetchActiveVaultCount(
+        network,
+        deriveEthAddress(loadWalletSecrets().mnemonic, ethAccount),
+      ).catch((error: unknown) => {
+        throw new Error(
+          `reorder: could not read the position's BTC Vaults (${error instanceof Error ? error.message : error}), so the run cannot tell whether a peg-in is needed. Re-run against a reachable Sepolia RPC.`,
+        );
+      });
+      const missing = MIN_REORDER_VAULTS - vaultCount;
+      peginFirst = flagBool(flags["pegin-first"]);
+      if (missing <= 0) {
+        if (peginFirst)
+          // eslint-disable-next-line no-console
+          console.log(
+            `\nThe position already holds ${vaultCount} active BTC Vaults; skipping the peg-in.`,
+          );
+        peginFirst = false;
+      } else if (ethOnly) {
+        // --eth-only cannot peg in, so the usual advice (--pegin-first) would only meet the eth-only
+        // peg-in refusal below.
+        throw new Error(
+          `Reorder needs ${MIN_REORDER_VAULTS} active BTC Vaults; this position holds ${vaultCount}, and --eth-only cannot peg in the rest. Use an --eth-account that holds ${MIN_REORDER_VAULTS}, or drop --eth-only and re-run with --pegin-first.`,
+        );
+      } else if (!peginFirst) {
+        throw new Error(notEnoughReorderVaultsMessage(vaultCount));
+      } else {
+        // A split deposit adds two BTC Vaults; one short needs only a single vault.
+        reorderSplit = missing > 1;
+      }
+    }
+
     // Peg in first, or borrow against existing collateral? Applies to any run that draws a loan — a
     // `borrow` run, or a `repay`/`withdraw` with --borrow-first. Withdraw already resolved `peginFirst`
     // above via the cascade; borrow/repay resolve it here (flag wins, else prompt, default = reuse).
@@ -689,13 +757,17 @@ async function resolveConfig(
       action === "allow-list" ||
       (willBorrow && peginFirst) ||
       (action === "resume" && (interruptFresh || interruptOnly)) ||
-      (action === "forged-stuck" && peginFirst);
+      (action === "forged-stuck" && peginFirst) ||
+      (action === "reorder" && peginFirst);
 
     // Split: `--split` wins; else prompt (default = single vault). Resolved first because the deposit
-    // minimum depends on it — a two-vault split needs a larger deposit than a single vault.
+    // minimum depends on it — a two-vault split needs a larger deposit than a single vault. Reorder took
+    // it from the position above.
     let split = false;
     if (needsPeginParams) {
-      if (flags.split !== undefined) {
+      if (action === "reorder") {
+        split = reorderSplit;
+      } else if (flags.split !== undefined) {
         split = flagBool(flags.split);
       } else if (
         interactive &&
@@ -865,6 +937,21 @@ async function resolveConfig(
         );
       injectReorg = reorgFlag;
     }
+    // Borrow extra: type the amount with one digit past the token's precision, then check the box
+    // dropped it and the borrow signed exactly the box's amount (see actions/borrowPrecision.ts).
+    const precisionProbe = flagBool(flags["precision-probe"]);
+    if (precisionProbe) {
+      if (action !== "borrow")
+        throw new Error("--precision-probe only applies to --action=borrow.");
+      if (borrowAmount?.toLowerCase() === "max")
+        throw new Error(
+          "--precision-probe types an amount, so it cannot run with --borrow-amount=max.",
+        );
+      if (injectNonceTooLow !== undefined || injectReorg !== undefined)
+        throw new Error(
+          "--precision-probe cannot be combined with --inject-nonce-too-low or --inject-reorg: it checks the amount of a borrow that went through once.",
+        );
+    }
     // Pegin extra: the wallet answers the PegIn signing request with fields the dApp never built beside
     // its signature (see actions/peginWalletPsbtInjection.ts).
     const injectPeginPsbtExtras = flagBool(flags["inject-pegin-psbt-extras"]);
@@ -945,6 +1032,10 @@ async function resolveConfig(
         });
         borrowToken = reserve.symbol;
         borrowReserveId = reserve.reserveId.toString();
+        // --precision-probe: check the typed amount against this reserve's decimals now, so a bad
+        // amount fails before a --pegin-first peg-in rather than after it.
+        if (precisionProbe && borrowAmount !== undefined)
+          buildPrecisionProbe(borrowAmount, reserve);
       }
     }
 
@@ -1196,6 +1287,7 @@ async function resolveConfig(
       forgedStuckActivate,
       injectNonceTooLow,
       injectReorg,
+      precisionProbe,
       injectPeginPsbtExtras,
       injectPositionFull,
       injectNotAllowListed,

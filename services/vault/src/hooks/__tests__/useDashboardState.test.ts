@@ -1,5 +1,7 @@
-import { renderHook } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { QueryClientProvider, type QueryClient } from "@tanstack/react-query";
+import { act, cleanup, renderHook } from "@testing-library/react";
+import { createElement, type ReactNode } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   BORROW_CAPACITY_HEADROOM,
@@ -8,6 +10,9 @@ import {
   MIN_HEALTH_FACTOR_FOR_BORROW,
 } from "@/applications/aave/constants";
 import type { VaultSplitParams } from "@/applications/aave/hooks";
+import { useAaveUserPosition } from "@/applications/aave/hooks/useAaveUserPosition";
+import { getUserPositionsWithLiveData } from "@/applications/aave/services";
+import { createQueryClient } from "@/config/queryClient";
 
 import { useDashboardState } from "../useDashboardState";
 
@@ -41,8 +46,18 @@ let mockActivatingVaults = new Map<string, ActivatingEntry>();
 let mockPendingVaults = new Map<string, "add" | "withdraw">();
 const mockClearReorderedOrder = vi.fn();
 const mockClearActivatingVault = vi.fn();
+let mockPollingPosition: typeof useAaveUserPosition | undefined;
+let pollingClient: QueryClient | undefined;
+
+vi.mock("@/applications/aave/services", () => ({
+  getUserPositionsWithLiveData: vi.fn(),
+}));
 
 vi.mock("@/applications/aave/context", () => ({
+  useAaveConfig: () => ({
+    config: { coreSpokeAddress: "0xabc", vaultBtcReserveId: 2n },
+    allBorrowReserves: [],
+  }),
   useReorderOverride: () => ({
     reorderedOrder: mockReorderedOrder,
     applyReorderedOrder: vi.fn(),
@@ -61,18 +76,21 @@ vi.mock("@/applications/aave/context", () => ({
 }));
 
 vi.mock("@/applications/aave/hooks", () => ({
-  useAaveUserPosition: () => ({
-    position: mockCollaterals
-      ? { collaterals: mockCollaterals, vaultIds: mockChainVaultIds }
-      : null,
-    collateralBtc: mockCollateralBtc,
-    collateralValueUsd: mockCollateralValueUsd,
-    debtValueUsd: mockDebtValueUsd,
-    healthFactor: null,
-    healthFactorStatus: null,
-    isLoading: false,
-    isPositionUnavailable: mockIsPositionUnavailable,
-  }),
+  useAaveUserPosition: (...args: Parameters<typeof useAaveUserPosition>) =>
+    mockPollingPosition
+      ? mockPollingPosition(...args)
+      : {
+          position: mockCollaterals
+            ? { collaterals: mockCollaterals, vaultIds: mockChainVaultIds }
+            : null,
+          collateralBtc: mockCollateralBtc,
+          collateralValueUsd: mockCollateralValueUsd,
+          debtValueUsd: mockDebtValueUsd,
+          healthFactor: null,
+          healthFactorStatus: null,
+          isLoading: false,
+          isPositionUnavailable: mockIsPositionUnavailable,
+        },
   useAaveBorrowedAssets: () => ({
     borrowedAssets: [],
     hasLoans: false,
@@ -160,6 +178,84 @@ describe("useDashboardState", () => {
     mockReorderedOrder = null;
     mockActivatingVaults = new Map();
     mockPendingVaults = new Map();
+    mockPollingPosition = undefined;
+  });
+
+  afterEach(() => {
+    cleanup();
+    pollingClient?.clear();
+    pollingClient = undefined;
+    vi.useRealTimers();
+  });
+
+  function renderPollingDashboard() {
+    vi.useFakeTimers();
+    mockPollingPosition = useAaveUserPosition;
+    vi.mocked(getUserPositionsWithLiveData).mockResolvedValue([]);
+    pollingClient = createQueryClient();
+    return renderHook(({ account }) => useDashboardState(account), {
+      initialProps: { account: "0xabc" as string | undefined },
+      wrapper: ({ children }: { children: ReactNode }) =>
+        createElement(
+          QueryClientProvider,
+          { client: pollingClient! },
+          children,
+        ),
+    });
+  }
+
+  it("polls this account's activation every five seconds until it clears", async () => {
+    mockActivatingVaults = new Map([
+      [
+        VAULT_A,
+        { vaultId: VAULT_A, depositorEthAddress: "0xABC", amountSats: 100n },
+      ],
+    ]);
+    const { rerender } = renderPollingDashboard();
+    await act(() => vi.advanceTimersByTimeAsync(100));
+    expect(getUserPositionsWithLiveData).toHaveBeenCalledTimes(1);
+    await act(() => vi.advanceTimersByTimeAsync(5_000));
+    expect(getUserPositionsWithLiveData).toHaveBeenCalledTimes(2);
+
+    mockActivatingVaults = new Map();
+    rerender({ account: "0xabc" });
+    await act(() => vi.advanceTimersByTimeAsync(5_000));
+    expect(getUserPositionsWithLiveData).toHaveBeenCalledTimes(2);
+    await act(() => vi.advanceTimersByTimeAsync(25_000));
+    expect(getUserPositionsWithLiveData).toHaveBeenCalledTimes(3);
+  });
+
+  it("keeps thirty-second polling for activations without a matching account", async () => {
+    mockActivatingVaults = new Map([
+      [
+        VAULT_A,
+        { vaultId: VAULT_A, depositorEthAddress: "0xother", amountSats: 100n },
+      ],
+      [VAULT_B, { vaultId: VAULT_B, amountSats: 100n }],
+    ]);
+    renderPollingDashboard();
+    await act(() => vi.advanceTimersByTimeAsync(100));
+    expect(getUserPositionsWithLiveData).toHaveBeenCalledTimes(1);
+    await act(() => vi.advanceTimersByTimeAsync(5_000));
+    expect(getUserPositionsWithLiveData).toHaveBeenCalledTimes(1);
+    await act(() => vi.advanceTimersByTimeAsync(25_000));
+    expect(getUserPositionsWithLiveData).toHaveBeenCalledTimes(2);
+  });
+
+  it("stops position reads after disconnect while an activation remains", async () => {
+    mockActivatingVaults = new Map([
+      [
+        VAULT_A,
+        { vaultId: VAULT_A, depositorEthAddress: "0xabc", amountSats: 100n },
+      ],
+    ]);
+    const { rerender } = renderPollingDashboard();
+    await act(() => vi.advanceTimersByTimeAsync(100));
+    expect(getUserPositionsWithLiveData).toHaveBeenCalledTimes(1);
+
+    expect(() => rerender({ account: undefined })).not.toThrow();
+    await act(() => vi.advanceTimersByTimeAsync(30_000));
+    expect(getUserPositionsWithLiveData).toHaveBeenCalledTimes(1);
   });
 
   it("exposes whether the position read is unavailable", () => {
@@ -449,6 +545,45 @@ describe("useDashboardState", () => {
     expect(result.current.displayCollateralBtc).toBe(1);
   });
 
+  it("clears an activating row when the first indexed record is already settled", () => {
+    const settled = withdrawingCollateral(VAULT_A, 0);
+    mockActivatingVaults = new Map([
+      [
+        VAULT_A,
+        { vaultId: VAULT_A, depositorEthAddress: "0xabc", amountSats: 100n },
+      ],
+    ]);
+    mockCollateralBtc = 0.000001;
+    mockChainVaultIds = [VAULT_A];
+    mockCollaterals = [];
+    const { result, rerender } = renderHook(() => useDashboardState("0xabc"));
+    expect(result.current.collateralVaults[0].lifecycle).toBe("activating");
+
+    mockCollateralBtc = 0;
+    mockChainVaultIds = [];
+    mockCollaterals = [
+      {
+        ...settled,
+        vault: {
+          ...settled.vault,
+          status: "depositor_withdrawn",
+          inUse: false,
+        },
+      },
+      withdrawingCollateral(VAULT_B, 1),
+    ];
+    rerender();
+
+    expect(
+      result.current.collateralVaults.map(({ vaultId, lifecycle }) => [
+        vaultId,
+        lifecycle,
+      ]),
+    ).toEqual([[VAULT_B, "withdrawing"]]);
+    expect(result.current.displayCollateralBtc).toBe(0);
+    expect(mockClearActivatingVault).toHaveBeenCalledWith(VAULT_A);
+  });
+
   it("does not surface an activating vault belonging to a different connected address", () => {
     mockCollaterals = null;
     // Entry was recorded while a different wallet was connected.
@@ -557,7 +692,7 @@ describe("useDashboardState", () => {
     BPS_SCALE /
     MIN_HEALTH_FACTOR_FOR_BORROW;
 
-  it("disables borrow when remaining capacity is sub-cent dust (fully borrowed)", () => {
+  it("enables borrow at the Safe mode limit while Safe mode off has capacity", () => {
     mockCollateralBtc = 1;
     mockCollateralValueUsd = 10000;
     mockSplitParams = {
@@ -569,8 +704,6 @@ describe("useDashboardState", () => {
       lbUnavailableReason: null,
       maxLB: 1.05,
     };
-    // Borrowed to within a fraction of a cent of the max — the float/HF-buffer
-    // residual a fully-borrowed position leaves behind.
     mockDebtValueUsd = fixtureMaxTotalDebtUsd - 0.003;
 
     const { result } = renderHook(() => useDashboardState("0xabc"));
@@ -578,6 +711,27 @@ describe("useDashboardState", () => {
     expect(result.current.availableToBorrowUsd).toBeLessThan(
       MIN_BORROWABLE_USD,
     );
+    expect(result.current.canBorrow).toBe(true);
+  });
+
+  it("disables borrow when Safe mode off capacity is sub-cent dust (fully borrowed)", () => {
+    mockCollateralBtc = 1;
+    mockCollateralValueUsd = 10000;
+    mockSplitParams = {
+      THF: 1.1,
+      expectedHF: 0.95,
+      CF: 0.8,
+      LB: 1.05,
+      bonusCurve: FLAT_BONUS_CURVE,
+      lbUnavailableReason: null,
+      maxLB: 1.05,
+    };
+    // Borrowed to within a fraction of a cent of the Safe mode off max — the
+    // float residual a fully-borrowed position leaves behind.
+    mockDebtValueUsd = 10000 * 0.8 * (1 - BORROW_CAPACITY_HEADROOM) - 0.003;
+
+    const { result } = renderHook(() => useDashboardState("0xabc"));
+
     expect(result.current.canBorrow).toBe(false);
   });
 

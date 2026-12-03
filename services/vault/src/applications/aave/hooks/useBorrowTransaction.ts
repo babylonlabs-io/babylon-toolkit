@@ -17,6 +17,7 @@ import { useETHWallet } from "@/context/wallet";
 import { COPY } from "@/copy";
 import { useProtocolGateState } from "@/hooks/useProtocolGate";
 import { logger } from "@/infrastructure";
+import { ANALYTICS_EVENT, trackEvent } from "@/infrastructure/analytics";
 import {
   ErrorCode,
   SendOutcomeUnknownError,
@@ -45,8 +46,29 @@ import {
 } from "../services/pendingAaveWrite";
 import { BorrowReserveCapUnavailableError } from "../utils/borrowReserveLimit";
 import { describeAaveRevert } from "../utils/describeAaveRevert";
+import { getReserveTokenLabel } from "../utils/reserveTokenLabel";
 
 import { usePendingAaveWrite } from "./usePendingAaveWrite";
+
+/**
+ * Longest reserve label sent to analytics, in code points so a surrogate pair is
+ * never split; an unregistered token's label comes from the indexer.
+ */
+const MAX_ANALYTICS_RESERVE_LENGTH = 32;
+
+/**
+ * The borrow's analytics fields: the registry-first token label, bounded, and
+ * the account that submitted the borrow, which a disconnect while it is
+ * pending would otherwise clear or replace on the event.
+ */
+function borrowAnalyticsFields(reserve: AaveReserveConfig, account: Address) {
+  return {
+    reserve: Array.from(getReserveTokenLabel(reserve).symbol)
+      .slice(0, MAX_ANALYTICS_RESERVE_LENGTH)
+      .join(""),
+    wallet_address: account,
+  };
+}
 
 export interface UseBorrowTransactionResult {
   /**
@@ -57,7 +79,10 @@ export interface UseBorrowTransactionResult {
   executeBorrow: (
     borrowAmount: number,
     reserve: AaveReserveConfig,
-    preSignValidation?: () => Promise<void>,
+    preSignValidation?: (
+      amountRaw: bigint,
+      tokenDecimals: number,
+    ) => Promise<void>,
   ) => Promise<AaveActionResult>;
   /** Whether transaction is currently processing */
   isProcessing: boolean;
@@ -110,7 +135,10 @@ export function useBorrowTransaction(): UseBorrowTransactionResult {
   const executeBorrow = async (
     borrowAmount: number,
     reserve: AaveReserveConfig,
-    preSignValidation?: () => Promise<void>,
+    preSignValidation?: (
+      amountRaw: bigint,
+      tokenDecimals: number,
+    ) => Promise<void>,
   ): Promise<AaveActionResult> => {
     if (borrowAmount <= 0) return "failed";
 
@@ -165,8 +193,12 @@ export function useBorrowTransaction(): UseBorrowTransactionResult {
         });
         // Clamp toFixed precision to SAFE_TOFIXED_PRECISION to avoid IEEE 754
         // artifacts (e.g. (0.1).toFixed(18) === "0.100000000000000006"). The
-        // max-borrow floor in calculateMaxBorrowTokens uses the same cap so
-        // the displayed Max never exposes precision this path can't preserve.
+        // Borrow amount box and the max-borrow floor in getBorrowLimit use the
+        // same cap, so the amount carries no digit past it. toFixed is then
+        // exact only while the number holds every digit: for 6- and 8-decimal
+        // tokens at any realistic amount, but not for an 18-decimal amount
+        // with an integer part, where (9.000000000000001).toFixed(15) is
+        // "9.000000000000002".
         // parseUnits handles strings with fewer decimal places than the
         // token's decimals correctly.
         const borrowAmountBigInt = parseUnits(
@@ -179,11 +211,24 @@ export function useBorrowTransaction(): UseBorrowTransactionResult {
         // Pre-sign revalidation: refetch position and recheck health factor
         // before submitting the on-chain transaction. Throws if unsafe.
         if (preSignValidation) {
-          await preSignValidation();
+          await preSignValidation(borrowAmountBigInt, onChainDecimals);
         }
 
         // Adapter resolves borrower's proxy from msg.sender
         const walletClient = await getWalletClientOnExpectedChain(account);
+
+        // Sent once the pre-sign checks have passed and the wallet is on the
+        // expected chain, so a borrow those checks refuse, or a chain switch
+        // the user declines, is not counted. A borrow whose pre-flight
+        // simulation then rejects, that the user declines in the wallet, or
+        // that reverts is counted as started but never as succeeded. So is one
+        // the wallet replaced with a different call, which never ran, and one
+        // whose replacement could not be read or that the wallet refused as
+        // "nonce too low", whose outcome is unknown here even if it was mined.
+        // A speed-up of the same call settles as mined and is counted.
+        trackEvent(ANALYTICS_EVENT.BORROW_STARTED, () =>
+          borrowAnalyticsFields(reserve, account),
+        );
         await borrow(
           walletClient,
           chain,
@@ -192,20 +237,29 @@ export function useBorrowTransaction(): UseBorrowTransactionResult {
           markIncluded,
         );
       });
-      // "Confirming" holds through the refresh only for a mined borrow: one
-      // the lock's watch found after the first wait gave up never reported
-      // its inclusion, and one the user stopped waiting on is not confirming.
-      setIsConfirming(outcome === "mined");
+      if (outcome === "mined") {
+        trackEvent(ANALYTICS_EVENT.BORROW_SUCCEEDED, () =>
+          borrowAnalyticsFields(reserve, account),
+        );
+      }
 
       // Invalidate position queries to refresh data, and the hub reads behind
       // the loan forms (liquidity, our spoke's borrow limit and hub state).
       // Also after the user stopped waiting: the borrow may still be mined.
-      await Promise.all([
+      const refresh = Promise.all([
         invalidateVaultQueries(queryClient),
         invalidateHubQueries(queryClient),
       ]);
-
-      return outcome === "mined" ? "succeeded" : "unknown";
+      // The success step shows nothing the refresh brings, so a mined borrow
+      // ends here and the page behind picks up the new position when the
+      // refetch lands. Awaiting it held the dialog on "Confirming" for as long
+      // as a slow indexer or RPC took (#2826).
+      if (outcome === "mined") return "succeeded";
+      // Stopped: the form stays open, so it shows the chain's answer before
+      // the user decides whether to try again. Not confirming while it waits.
+      setIsConfirming(false);
+      await refresh;
+      return "unknown";
     } catch (error) {
       // The wallet replaced the transaction, or refused as "nonce too low" a
       // send it may have broadcast. Either may still have done the borrow, so

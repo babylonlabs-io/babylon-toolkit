@@ -3,7 +3,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AnalyticsConfig } from "@/config/env";
 
 import { ANALYTICS_EVENT } from "../analyticsEvents";
-import { getSessionId, getVisitId } from "../analyticsSession";
+import {
+  getSessionId,
+  getVisitId,
+  setWalletAddress,
+} from "../analyticsSession";
+import { captureAttribution } from "../attribution";
 import {
   reportAnalyticsConfigError,
   settleGeofence,
@@ -18,10 +23,17 @@ vi.mock("../../logger", () => ({
   default: { warn: mockWarn, error: mockError },
 }));
 
+const { mockConsent } = vi.hoisted(() => ({
+  mockConsent: { value: "all" as "all" | "essential" | "denied" | null },
+}));
+// Accept all unless a test says otherwise.
+vi.mock("@/storage/cookieConsentStorage", () => ({
+  getCookieConsent: () => mockConsent.value,
+}));
+
 const CONFIG: AnalyticsConfig = {
   enabled: true,
   host: "https://us.i.posthog.com",
-  projectKey: "phc_test",
   network: "devnet",
 };
 
@@ -52,10 +64,12 @@ async function freshTrackEvent() {
 settleGeofence("passed");
 
 beforeEach(() => {
+  mockConsent.value = "all";
   mockWarn.mockClear();
   mockError.mockClear();
   fetchMock.mockReset().mockResolvedValue(new Response(null, { status: 200 }));
   vi.stubGlobal("fetch", fetchMock);
+  setWalletAddress(null);
 });
 
 afterEach(() => {
@@ -97,7 +111,7 @@ describe("trackEvent", () => {
       referrerPolicy: "no-referrer",
     });
     const body = sentBody();
-    expect(body.api_key).toBe("phc_test");
+    expect(body).not.toHaveProperty("api_key");
     expect(body.batch).toHaveLength(1);
     expect(body.batch[0]).toMatchObject({
       event: "$pageview",
@@ -109,6 +123,146 @@ describe("trackEvent", () => {
         $session_id: getSessionId(),
         $process_person_profile: false,
       },
+    });
+    expect(body.batch[0].properties.wallet_address).toBeUndefined();
+  });
+
+  it("attaches the connected wallet address, lowercased", () => {
+    setWalletAddress("0x742d35Cc6634C0532925a3b844Bc9e7595f2bD80");
+    trackEvent(
+      ANALYTICS_EVENT.WALLET_CONNECTED,
+      { chain: "eth", restored: false },
+      CONFIG,
+    );
+    expect(sentBody().batch[0].properties.wallet_address).toBe(
+      "0x742d35cc6634c0532925a3b844bc9e7595f2bd80",
+    );
+  });
+
+  it("adds a 0x prefix to a vault id without one, lowercased", () => {
+    trackEvent(
+      ANALYTICS_EVENT.DEPOSIT_BROADCAST,
+      { vault_id: "ABCDEF01" },
+      CONFIG,
+    );
+    expect(sentBody().batch[0].properties.vault_id).toBe("0xabcdef01");
+  });
+
+  it("lowercases a vault id with a lowercase 0x prefix without adding another", () => {
+    trackEvent(
+      ANALYTICS_EVENT.DEPOSIT_BROADCAST,
+      { vault_id: "0xABcdEF01" },
+      CONFIG,
+    );
+    expect(sentBody().batch[0].properties.vault_id).toBe("0xabcdef01");
+  });
+
+  it("sends a vault id with an uppercase 0X prefix as lowercase 0x hex", () => {
+    trackEvent(
+      ANALYTICS_EVENT.DEPOSIT_BROADCAST,
+      { vault_id: "0XABCDEF01" },
+      CONFIG,
+    );
+    expect(sentBody().batch[0].properties.vault_id).toBe("0xabcdef01");
+  });
+
+  it("sends an event's own account, lowercased, in place of the session's address", () => {
+    setWalletAddress("0x1111111111111111111111111111111111111111");
+    trackEvent(
+      ANALYTICS_EVENT.BORROW_SUCCEEDED,
+      {
+        reserve: "USDC",
+        wallet_address: "0xABCDEF0000000000000000000000000000000002",
+      },
+      CONFIG,
+    );
+    expect(sentBody().batch[0].properties.wallet_address).toBe(
+      "0xabcdef0000000000000000000000000000000002",
+    );
+  });
+
+  it("sends an event's own account even after the session's address is cleared", () => {
+    setWalletAddress(null);
+    trackEvent(
+      ANALYTICS_EVENT.BORROW_SUCCEEDED,
+      {
+        reserve: "USDC",
+        wallet_address: "0xABCDEF0000000000000000000000000000000002",
+      },
+      CONFIG,
+    );
+    expect(sentBody().batch[0].properties.wallet_address).toBe(
+      "0xabcdef0000000000000000000000000000000002",
+    );
+  });
+
+  it("sends only the allow-listed fields, with and without a wallet address", () => {
+    window.history.pushState({}, "", "/?utm_source=x");
+    captureAttribution();
+    window.history.pushState({}, "", "/");
+    trackEvent(
+      ANALYTICS_EVENT.WALLET_CONNECTED,
+      { chain: "btc", restored: false },
+      CONFIG,
+    );
+    setWalletAddress("0x742d35Cc6634C0532925a3b844Bc9e7595f2bD80");
+    trackEvent(
+      ANALYTICS_EVENT.WALLET_CONNECTED,
+      { chain: "eth", restored: false },
+      CONFIG,
+    );
+
+    const bodies = fetchMock.mock.calls.map(([, init]) =>
+      JSON.parse((init as RequestInit).body as string),
+    );
+    const baseKeys = [
+      "$process_person_profile",
+      "$referring_domain",
+      "$session_id",
+      "chain",
+      "network",
+      "restored",
+      "utm_source",
+      "via",
+    ];
+    for (const body of bodies) {
+      expect(Object.keys(body).sort()).toEqual(["batch"]);
+      expect(Object.keys(body.batch[0]).sort()).toEqual([
+        "distinct_id",
+        "event",
+        "properties",
+        "timestamp",
+      ]);
+    }
+    expect(Object.keys(bodies[0].batch[0].properties).sort()).toEqual(baseKeys);
+    expect(Object.keys(bodies[1].batch[0].properties).sort()).toEqual([
+      ...baseKeys,
+      "wallet_address",
+    ]);
+  });
+
+  it("leaves out an event's own account that is not an address, without sending the session's", () => {
+    setWalletAddress("0x1111111111111111111111111111111111111111");
+    trackEvent(
+      ANALYTICS_EVENT.BORROW_SUCCEEDED,
+      { reserve: "USDC", wallet_address: "not-an-address" },
+      CONFIG,
+    );
+    expect(sentBody().batch[0].properties).not.toHaveProperty("wallet_address");
+  });
+
+  it("sends the fields a property builder returns", () => {
+    trackEvent(
+      ANALYTICS_EVENT.BORROW_STARTED,
+      () => ({
+        reserve: "USDC",
+        wallet_address: "0xABCDEF0000000000000000000000000000000002",
+      }),
+      CONFIG,
+    );
+    expect(sentBody().batch[0].properties).toMatchObject({
+      reserve: "USDC",
+      wallet_address: "0xabcdef0000000000000000000000000000000002",
     });
   });
 
@@ -217,6 +371,52 @@ describe("trackEvent", () => {
     );
   });
 
+  it("reports a property builder that throws once, sends nothing and does not throw", async () => {
+    const send = await freshTrackEvent();
+    const build = (): { $pathname: string } => {
+      throw new Error("no label");
+    };
+
+    expect(() => send(ANALYTICS_EVENT.PAGEVIEW, build, CONFIG)).not.toThrow();
+    send(ANALYTICS_EVENT.PAGEVIEW, build, CONFIG);
+
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(mockError).toHaveBeenCalledExactlyOnceWith(
+      new Error("Analytics event could not be sent: no label"),
+      { tags: { category: "analytics", event: "$pageview" } },
+    );
+  });
+
+  it("reports a build failure of another event even after one event's builder failed", async () => {
+    const send = await freshTrackEvent();
+    const build = (): { $pathname: string } => {
+      throw new Error("no label");
+    };
+    const broken = {
+      get chain(): "eth" {
+        throw new Error("no chain");
+      },
+      restored: false,
+    };
+
+    send(ANALYTICS_EVENT.PAGEVIEW, build, CONFIG);
+    send(ANALYTICS_EVENT.WALLET_CONNECTED, broken, CONFIG);
+
+    expect(mockError).toHaveBeenCalledTimes(2);
+    expect(mockError).toHaveBeenLastCalledWith(
+      new Error("Analytics event could not be sent: no chain"),
+      { tags: { category: "analytics", event: "wallet_connected" } },
+    );
+  });
+
+  it("does not call the property builder when analytics is off", () => {
+    const build = vi.fn(() => ({ $pathname: "/" }));
+
+    trackEvent(ANALYTICS_EVENT.PAGEVIEW, build, { enabled: false });
+
+    expect(build).not.toHaveBeenCalled();
+  });
+
   it("logs a network failure instead of throwing", async () => {
     fetchMock.mockRejectedValue(new TypeError("Failed to fetch"));
     expect(() =>
@@ -228,6 +428,18 @@ describe("trackEvent", () => {
         { category: "analytics", event: "$pageview" },
       ),
     );
+  });
+
+  it("attaches the attribution captured at startup", () => {
+    window.history.pushState({}, "", "/?utm_source=x&utm_campaign=launch");
+    captureAttribution();
+    window.history.pushState({}, "", "/");
+    trackEvent(ANALYTICS_EVENT.PAGEVIEW, { $pathname: "/" }, CONFIG);
+    expect(sentBody().batch[0].properties).toMatchObject({
+      utm_source: "x",
+      utm_campaign: "launch",
+      via: "other",
+    });
   });
 });
 
@@ -276,6 +488,20 @@ describe("geofence gate", () => {
     const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
     expect(init.keepalive).toBe(false);
     expect(sentBody().batch[0].timestamp).toBe("2026-01-02T03:04:05.000Z");
+  });
+
+  it("sends a held event with the wallet address it was tracked with", async () => {
+    const module = await freshModule();
+    const session = await import("../analyticsSession");
+    session.setWalletAddress("0x1111111111111111111111111111111111111111");
+    module.trackEvent(ANALYTICS_EVENT.PAGEVIEW, { $pathname: "/" }, CONFIG);
+    session.setWalletAddress("0x2222222222222222222222222222222222222222");
+
+    module.settleGeofence("passed");
+
+    expect(sentBody().batch[0].properties.wallet_address).toBe(
+      "0x1111111111111111111111111111111111111111",
+    );
   });
 
   it("drops held events and sends nothing later when the geofence fails", async () => {
@@ -342,5 +568,47 @@ describe("geofence gate", () => {
 
     expect(fetchMock).toHaveBeenCalledTimes(50);
     expect(mockWarn).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("consent gate", () => {
+  it("sends nothing before the visitor answers", () => {
+    mockConsent.value = null;
+    trackEvent(ANALYTICS_EVENT.PAGEVIEW, { $pathname: "/" }, CONFIG);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("sends nothing when the visitor chose Essential only", () => {
+    mockConsent.value = "essential";
+    trackEvent(ANALYTICS_EVENT.PAGEVIEW, { $pathname: "/" }, CONFIG);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("sends nothing when the visitor chose Deny", () => {
+    mockConsent.value = "denied";
+    trackEvent(ANALYTICS_EVENT.PAGEVIEW, { $pathname: "/" }, CONFIG);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("drops an event tracked before the answer instead of sending it after Accept all", async () => {
+    const send = await freshTrackEvent();
+    mockConsent.value = null;
+    send(ANALYTICS_EVENT.PAGEVIEW, { $pathname: "/" }, CONFIG);
+
+    mockConsent.value = "all";
+    send(ANALYTICS_EVENT.PAGEVIEW, { $pathname: "/vaults" }, CONFIG);
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(sentBody().batch[0].properties.$pathname).toBe("/vaults");
+  });
+
+  it("drops a held event when the answer changes to Deny before the geofence passes", async () => {
+    const { trackEvent: send, settleGeofence: settle } = await freshModule();
+    send(ANALYTICS_EVENT.PAGEVIEW, { $pathname: "/" }, CONFIG);
+
+    mockConsent.value = "denied";
+    settle("passed");
+
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 });
