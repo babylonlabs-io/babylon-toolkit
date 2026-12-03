@@ -108,6 +108,178 @@ describe("computeSeizedFractionDetailed", () => {
 });
 
 describe("calculate", () => {
+  it("values a partial trigger seizure at one BTC price", () => {
+    const vaults = [v(0.0143), v(0.0357), v(0.01)];
+    const [group] = calculate(
+      makeParams(vaults, {
+        btcPrice: 25_642,
+        totalDebtUsd: 1_200,
+        CF: 0.78,
+        THF: 1.08,
+        expectedHF: 0.99,
+      }),
+    ).groups;
+
+    expect(group.vaults).toEqual(vaults.slice(0, 2));
+    expect(group.valuationPrice).toBeCloseTo(25_384.62, 2);
+    expect(group.debtRepaid).toBe(1_200);
+    expect(group.liquidatorProfitUsd).toBeCloseTo(60.44, 2);
+    expect(group.fairnessPaymentUsd).toBeCloseTo(8.79, 2);
+    expect(
+      group.debtRepaid + group.liquidatorProfitUsd + group.fairnessPaymentUsd,
+    ).toBeCloseTo(
+      group.combinedBtc * (group.valuationPrice ?? group.executionPrice),
+      6,
+    );
+  });
+
+  it("values a full seizure at its trigger at THF 1.08 and expected HF 0.99", () => {
+    const [group] = calculate(
+      makeParams([v(1)], {
+        totalDebtUsd: 40_952.38,
+        THF: 1.08,
+        expectedHF: 0.99,
+      }),
+    ).groups;
+
+    expect(group.liquidationPrice).toBeCloseTo(54_603.17, 2);
+    expect(group.debtRepaid).toBe(40_952.38);
+    expect(group.fairnessDebtRepay).toBe(0);
+    expect(group.debtToRepay).toBe(group.debtRepaid);
+    expect(group.fairnessPaymentUsd).toBeCloseTo(11_050.64, 2);
+    expect(group.liquidatorProfitUsd).toBeCloseTo(2_600.15, 2);
+  });
+
+  it("gives a full seizure the same value at THF 1.1 and expected HF 0.95", () => {
+    const [group] = calculate(
+      makeParams([v(1)], {
+        totalDebtUsd: 40_952.38,
+        THF: 1.1,
+        expectedHF: 0.95,
+      }),
+    ).groups;
+
+    expect(group.liquidationPrice).toBeCloseTo(54_603.17, 2);
+    expect(group.debtRepaid).toBe(40_952.38);
+    expect(group.fairnessPaymentUsd).toBeCloseTo(11_050.64, 2);
+    expect(group.liquidatorProfitUsd).toBeCloseTo(2_600.15, 2);
+  });
+
+  it("starts the next event from the debt the partial event leaves", () => {
+    const [first, second] = calculate(makeParams([v(0.65), v(0.35)])).groups;
+
+    expect(first.debtRemainingAfter).toBeCloseTo(9_560.52, 2);
+    expect(first.fairnessDebtRepay).toBeCloseTo(13_469.09, 2);
+    expect(second.liquidationPrice).toBeCloseTo(36_421.04, 2);
+    expect(second.debtRepaid).toBeCloseTo(9_560.52, 2);
+  });
+
+  it("groups the vaults when rounding makes the next trigger equal", () => {
+    const vaults = [v(0.05544), v(0.00056)];
+    const result = calculate(
+      makeParams(vaults, {
+        btcPrice: 80_000,
+        totalDebtUsd: 1_707,
+        CF: 0.72,
+        THF: 1.08,
+        LB: 1.3749999999999996,
+        bonusCurve: { ...FLAT_BONUS_CURVE, maxLiquidationBonus: 13_750n },
+        expectedHF: 0.99,
+      }),
+    );
+
+    expect(result.groups).toHaveLength(1);
+    const [group] = result.groups;
+    expect(group.vaults).toEqual(vaults);
+    expect(group.liquidationPrice).toBeCloseTo(42_336.31, 2);
+    expect(group.debtRepaid).toBe(1_707);
+    expect(group.debtRemainingAfter).toBe(0);
+    expect(result.optimalVaultOrder).toBeNull();
+  });
+
+  it("groups the vaults when rounding moves the same trigger down", () => {
+    const vaults = [v(0.99), v(0.01)];
+    const { groups } = calculate(
+      makeParams(vaults, {
+        btcPrice: 80_000,
+        totalDebtUsd: 49_150,
+        CF: 0.72,
+        THF: 1.08,
+        LB: 1.375,
+        bonusCurve: { ...FLAT_BONUS_CURVE, maxLiquidationBonus: 13_750n },
+        expectedHF: 0.99,
+      }),
+    );
+
+    expect(groups).toHaveLength(1);
+    expect(groups[0].vaults).toEqual(vaults);
+    expect(groups[0].debtRemainingAfter).toBe(0);
+  });
+
+  it("groups the vaults when rounding puts LB x CF just under expected HF", () => {
+    const vaults = [v(0.99), v(0.01)];
+    const { groups } = calculate(
+      makeParams(vaults, {
+        btcPrice: 80_000,
+        totalDebtUsd: 1_707,
+        CF: 0.72,
+        THF: 1.08,
+        LB: 1.3749999999999998,
+        bonusCurve: { ...FLAT_BONUS_CURVE, maxLiquidationBonus: 13_750n },
+        expectedHF: 0.99,
+      }),
+    );
+
+    expect(groups).toHaveLength(1);
+    expect(groups[0].vaults).toEqual(vaults);
+    expect(groups[0].debtRemainingAfter).toBe(0);
+  });
+
+  it("keeps an event below its trigger at the live price when LB x CF equals expected HF", () => {
+    const vaults = [v(0.99), v(0.01)];
+    const [first] = calculate(
+      makeParams(vaults, {
+        btcPrice: 67_922.57,
+        totalDebtUsd: 49_150,
+        CF: 0.72,
+        THF: 1.08,
+        LB: 1.375,
+        bonusCurve: { ...FLAT_BONUS_CURVE, maxLiquidationBonus: 13_750n },
+        expectedHF: 0.99,
+      }),
+    ).groups;
+
+    expect(first.vaults).toEqual(vaults.slice(0, 1));
+    expect(first.executionPrice).toBe(67_922.57);
+    expect(first.debtRemainingAfter).toBeCloseTo(245.75, 2);
+  });
+
+  it("keeps the event partial when the debt it leaves is below the threshold", () => {
+    const vaults = [v(0.99), v(0.01)];
+    const { groups } = calculate(
+      makeParams(vaults, {
+        btcPrice: 80_000,
+        totalDebtUsd: 0.9,
+        CF: 0.72,
+        THF: 1.08,
+        LB: 1.375,
+        bonusCurve: { ...FLAT_BONUS_CURVE, maxLiquidationBonus: 13_750n },
+        expectedHF: 0.99,
+      }),
+    );
+
+    expect(groups).toHaveLength(1);
+    expect(groups[0].vaults).toEqual(vaults.slice(0, 1));
+    expect(groups[0].debtRemainingAfter).toBeCloseTo(0.009, 6);
+  });
+
+  it("repays no fairness debt when the seizure stops just short of its target", () => {
+    const [group] = calculate(makeParams([v(0.395), v(0.605)])).groups;
+
+    expect(group.vaults).toHaveLength(1);
+    expect(group.fairnessDebtRepay).toBe(0);
+  });
+
   // ── Early exits ──────────────────────────────────────────────
 
   it("zero debt — no warnings, no groups, infinite HF", () => {
@@ -134,21 +306,12 @@ describe("calculate", () => {
       DEFAULT_THF,
       DEFAULT_EHF,
     );
-    const debtToRepay =
-      (debt * (DEFAULT_THF - DEFAULT_EHF)) /
-      (DEFAULT_THF - DEFAULT_LB * DEFAULT_CF);
     const [group] = result.groups;
     expect(group.targetSeizureBtc).toBeCloseTo(btc * seizedFraction, 8);
     expect(group.overSeizureBtc).toBeCloseTo(btc * (1 - seizedFraction), 8);
     expect(group.debtRepaid).toBe(debt);
-    expect(group.liquidatorProfitUsd).toBeCloseTo(
-      debtToRepay * (DEFAULT_LB - 1),
-      6,
-    );
-    expect(group.fairnessPaymentUsd).toBeCloseTo(
-      debt / DEFAULT_CF - debtToRepay * DEFAULT_LB - (debt - debtToRepay),
-      6,
-    );
+    expect(group.liquidatorProfitUsd).toBeCloseTo(31.75, 2);
+    expect(group.fairnessPaymentUsd).toBeCloseTo(134.92, 2);
   });
 
   it("dust — collateral under $1k", () => {

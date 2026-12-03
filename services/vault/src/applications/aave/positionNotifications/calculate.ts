@@ -108,12 +108,25 @@ interface CascadeStep {
   expectedHF: number;
 }
 
+function valueSeizure(value: number, debt: number, bonus: number) {
+  const coverableDebt = value / bonus;
+  const debtRepaid = Math.min(debt, coverableDebt);
+  return {
+    debtRepaid,
+    fairnessPaymentUsd: coverableDebt - debtRepaid,
+    liquidatorProfitUsd: value - coverableDebt,
+  };
+}
+
 /**
  * One group when the price falls to its trigger gradually: the trigger is
- * where it executes, and the group is the run of vaults that covers the seizure
- * restoring the split target health factor.
+ * where the position becomes liquidatable. The vault selection uses the split
+ * target health factor, or every vault with `includeAllVaults`.
  */
-function buildPathGroup(step: CascadeStep): LiquidationGroup {
+function buildPathGroup(
+  step: CascadeStep,
+  includeAllVaults = false,
+): LiquidationGroup {
   const {
     index,
     vaults,
@@ -129,8 +142,8 @@ function buildPathGroup(step: CascadeStep): LiquidationGroup {
   const pLiq = debt / (btc * CF);
   const curTargetSeizure = btc * seizedFraction;
 
-  let prefixSum = 0;
-  let i = 0;
+  let prefixSum = includeAllVaults ? btc : 0;
+  let i = includeAllVaults ? vaults.length : 0;
   while (
     i < vaults.length &&
     prefixSum < curTargetSeizure * (1 - SEIZURE_TOL)
@@ -143,37 +156,16 @@ function buildPathGroup(step: CascadeStep): LiquidationGroup {
   const seizedBtc = prefixSum;
   const overSeizureBtc = Math.max(0, seizedBtc - curTargetSeizure);
   const debtDenominator = THF - LB * CF;
-  const debtToRepay =
+  const targetDebtRepay =
     debtDenominator === 0
       ? debt
       : debt * ((THF - expectedHF) / debtDenominator);
 
-  let fairnessDebtRepay = 0;
-  let fairnessPaymentUsd = 0;
-  let debtRepaid: number;
-  let debtRemainingAfter: number;
-
-  if (isGroupFull) {
-    const collateralAtLiqPrice = debt / CF;
-    const fairCollateralUsd = debtToRepay * LB;
-    const remainingCollateralAfterFair =
-      collateralAtLiqPrice - fairCollateralUsd;
-    const remainingDebtAfterFair = debt - debtToRepay;
-    fairnessPaymentUsd = Math.max(
-      0,
-      remainingCollateralAfterFair - remainingDebtAfterFair,
-    );
-    debtRepaid = debt;
-    debtRemainingAfter = 0;
-  } else {
-    const overSeizureVal = (overSeizureBtc * pLiq) / LB;
-    const maxDebtRepayable = Math.max(0, debt - debtToRepay);
-    fairnessDebtRepay = Math.min(overSeizureVal, maxDebtRepayable);
-    const leftoverOverSeizure = overSeizureVal - fairnessDebtRepay;
-    fairnessPaymentUsd = leftoverOverSeizure > 0 ? leftoverOverSeizure * LB : 0;
-    debtRepaid = debtToRepay + fairnessDebtRepay;
-    debtRemainingAfter = Math.max(0, debt - debtRepaid);
-  }
+  const valuationPrice = isGroupFull ? pLiq : pLiq * expectedHF;
+  const amounts = valueSeizure(seizedBtc * valuationPrice, debt, LB);
+  const fairnessDebtRepay = isGroupFull
+    ? 0
+    : Math.max(0, amounts.debtRepaid - targetDebtRepay);
 
   return {
     index,
@@ -181,16 +173,15 @@ function buildPathGroup(step: CascadeStep): LiquidationGroup {
     combinedBtc: seizedBtc,
     liquidationPrice: pLiq,
     executionPrice: pLiq,
+    valuationPrice,
     distancePct: distanceToTriggerPct(pLiq, btcPrice),
     targetSeizureBtc: curTargetSeizure,
     overSeizureBtc,
     isFullLiquidation: isGroupFull,
-    debtToRepay,
-    liquidatorProfitUsd: debtToRepay * (LB - 1),
-    debtRepaid,
+    debtToRepay: amounts.debtRepaid - fairnessDebtRepay,
+    ...amounts,
     fairnessDebtRepay,
-    fairnessPaymentUsd,
-    debtRemainingAfter,
+    debtRemainingAfter: isGroupFull ? 0 : debt - amounts.debtRepaid,
     btcRemainingAfter: Math.max(0, btc - seizedBtc),
   };
 }
@@ -262,13 +253,11 @@ function buildGappedGroup(step: CascadeStep): LiquidationGroup {
       bonusCurve,
       healthFactorAt(btcLeft, btcPrice, CF, debtLeft),
     );
-    const vaultValueUsd = vaults[i].btc * btcPrice;
-    const coverableDebt = vaultValueUsd / bonus;
-    const repaid = Math.min(debtLeft, coverableDebt);
-    debtRepaid += repaid;
-    fairnessPaymentUsd += coverableDebt - repaid;
-    liquidatorProfitUsd += vaultValueUsd - coverableDebt;
-    debtLeft -= repaid;
+    const amounts = valueSeizure(vaults[i].btc * btcPrice, debtLeft, bonus);
+    debtRepaid += amounts.debtRepaid;
+    fairnessPaymentUsd += amounts.fairnessPaymentUsd;
+    liquidatorProfitUsd += amounts.liquidatorProfitUsd;
+    debtLeft -= amounts.debtRepaid;
     btcLeft -= vaults[i].btc;
     seizedBtc += vaults[i].btc;
     i++;
@@ -352,9 +341,8 @@ export function withDistancesAt(
  * events does not: below a trigger on a position with several vaults there is no
  * reorder advice, and the cliff warning follows the event that happens next.
  *
- * `pricing` is `"gradual"` for a position the Spoke itself reads as healthy, so
- * that nothing executes at `btcPrice`: every event stays at its own trigger, and
- * the advice reads as it does above the first trigger.
+ * Use `"gradual"` when the Spoke reads the position as healthy. Full events
+ * use the trigger price. Partial estimates use the expected health factor.
  *
  * Warnings: `wbtc-debt` (WBTC debt), `weird-params` (invalid protocol params),
  * `too-many-vaults` (optimizer fell back past its cap),
@@ -462,11 +450,21 @@ export function calculate(
       debt: remainingDebt,
       btc: remainingBtc,
     };
-    const group =
+    const useLivePrice =
       pricing === "live" &&
-      healthFactorAt(remainingBtc, btcPrice, CF, remainingDebt) < 1
-        ? buildGappedGroup(step)
-        : buildPathGroup(step);
+      healthFactorAt(remainingBtc, btcPrice, CF, remainingDebt) < 1;
+    let group = useLivePrice ? buildGappedGroup(step) : buildPathGroup(step);
+    // Use the health factor boundary as well as the computed trigger. Rounding
+    // can put the next trigger just below this one when both are the same.
+    if (
+      !useLivePrice &&
+      group.debtRemainingAfter > MIN_DEBT_THRESHOLD &&
+      (liqPenalty >= expectedHF - Number.EPSILON ||
+        group.debtRemainingAfter / (group.btcRemainingAfter * CF) >=
+          group.liquidationPrice)
+    ) {
+      group = buildPathGroup(step, true);
+    }
     groups.push(group);
 
     remainingVaults = remainingVaults.slice(group.vaults.length);

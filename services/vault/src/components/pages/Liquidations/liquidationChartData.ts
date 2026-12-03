@@ -27,8 +27,8 @@ import {
  *  - post-liquidation Health Factor: remaining collateral × price × CF ÷ debt.
  *    Uses the collateral factor, matching `calculate.ts`, NOT the SDK's
  *    liquidation-threshold HF.
- *  - fairness payment in wBTC: `fairnessPaymentUsd / group.executionPrice`
- *    — the price that event is seized at, not the simulated price, since the
+ *  - fairness payment in wBTC: USD payment divided by the estimate's BTC price
+ *    — that event's estimate price, not the simulated price, since the
  *    fairness payment is a property of that liquidation, not of wherever the
  *    simulator currently sits.
  */
@@ -62,8 +62,9 @@ export interface LiquidationEventCard {
   targetSeizure: AmountParts;
   overSeizure: AmountParts;
   collateralLiquidatedLabel: string;
-  /** The price the estimates use, when BTC is already below this event's
-   *  trigger. Null when they use the trigger itself, which the card shows. */
+  /** The price the estimates use, when it is not the trigger: the price at
+   *  the expected health factor for a partial event, or the live price below
+   *  the trigger. Null when they use the trigger itself, which the card shows. */
   executionPriceLabel: string | null;
   debtRepaidLabel: string;
   liquidatorProfitLabel: string;
@@ -484,19 +485,17 @@ function toAmountParts(btc: number, sign: "" | "+" = ""): AmountParts {
   return { amount: `${sign}${formatBtcValue(btc)}`, unit: getBtcSymbol() };
 }
 
-function hfAfter(group: LiquidationGroup, cf: number): string {
+function hfAfter(group: LiquidationGroup, cf: number, price: number): string {
   if (group.debtRemainingAfter <= 0) return "∞";
   return (
-    (group.btcRemainingAfter * group.executionPrice * cf) /
+    (group.btcRemainingAfter * price * cf) /
     group.debtRemainingAfter
   ).toFixed(3);
 }
 
 // `position` is the group's array index: `calculate()` emits 1-based
 // `group.index`, so array position is the only safe identity for titles
-// and keys. Aftermath figures are priced at `group.executionPrice` — the price
-// at which the liquidation actually executes — never the ambient (possibly
-// simulated) price.
+// and keys. Use the same BTC price for all the estimates on the card.
 function toCard(
   group: LiquidationGroup,
   position: number,
@@ -504,11 +503,12 @@ function toCard(
   btcPrice: number,
   livePrice: number,
 ): LiquidationEventCard {
+  const price = group.valuationPrice ?? group.executionPrice;
   const fairness =
     group.fairnessPaymentUsd > 0
       ? {
           label: COPY.liquidations.events.fairnessPaymentWbtc,
-          value: `${formatUsd(group.fairnessPaymentUsd)} (${formatBtcAmount(group.fairnessPaymentUsd / group.executionPrice)})`,
+          value: `${formatUsd(group.fairnessPaymentUsd)} (${formatBtcAmount(group.fairnessPaymentUsd / price)})`,
           tooltip: COPY.liquidations.events.fairnessPaymentTooltip,
         }
       : {
@@ -538,15 +538,13 @@ function toCard(
     overSeizure: toAmountParts(group.overSeizureBtc, "+"),
     collateralLiquidatedLabel: formatBtcAmount(group.combinedBtc),
     executionPriceLabel:
-      group.executionPrice === group.liquidationPrice
-        ? null
-        : formatPriceUsd(group.executionPrice),
+      price === group.liquidationPrice ? null : formatPriceUsd(price),
     debtRepaidLabel: formatUsd(group.debtRepaid),
     liquidatorProfitLabel: formatUsd(group.liquidatorProfitUsd),
     fairness,
     btcRemainingLabel: formatBtcAmount(group.btcRemainingAfter),
     debtRemainingLabel: formatUsd(group.debtRemainingAfter),
-    hfAfterLabel: hfAfter(group, cf),
+    hfAfterLabel: hfAfter(group, cf, price),
   };
 }
 

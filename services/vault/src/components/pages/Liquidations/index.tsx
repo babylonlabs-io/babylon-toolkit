@@ -155,10 +155,8 @@ export default function Liquidations() {
   const deferred = useDeferredValue(simulation);
   const projectedPrice = deferred?.projected ?? null;
 
-  // The what-if path: move the price through the cascade priced at the live
-  // price. A simulated fall reads as a gradual one, each event at its own
-  // trigger, and `result` stays untouched for every other consumer (e.g. the
-  // position-notification banners). Only a live price below a trigger reprices.
+  // Move the simulated price through the existing triggers. Keep each event's
+  // estimate price and leave the result available to other consumers.
   const cascadeResult = useMemo(
     () =>
       deferred ? withDistancesAt(deferred.result, deferred.projected) : null,
