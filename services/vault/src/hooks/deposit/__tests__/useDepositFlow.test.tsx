@@ -5168,6 +5168,10 @@ describe("useDepositFlow", () => {
       expect(result.current.currentStep).toBe(
         DepositFlowStep.SIGN_DEPOSITOR_GRAPH,
       );
+      expect(result.current.perVaultSteps).toEqual([
+        DepositFlowStep.SIGN_DEPOSITOR_GRAPH,
+        DepositFlowStep.AWAIT_PAYOUT_TRANSACTIONS,
+      ]);
 
       await act(async () => {
         tick(1, 3);
@@ -5271,6 +5275,10 @@ describe("useDepositFlow", () => {
       await waitFor(() =>
         expect(signPsbt).toHaveBeenCalledWith("graphPsbt", undefined),
       );
+      expect(result.current.perVaultSteps).toEqual([
+        DepositFlowStep.SIGN_DEPOSITOR_GRAPH,
+        DepositFlowStep.AWAIT_PAYOUT_TRANSACTIONS,
+      ]);
       await act(async () => {
         rejectGraphSign(new Error("device gone"));
       });
