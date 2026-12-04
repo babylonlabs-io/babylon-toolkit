@@ -17,6 +17,7 @@ import {
   type CalculatorParams,
   type CalculatorResult,
   type Vault,
+  type VaultOrderParams,
   type Warning,
 } from "../positionNotifications";
 import type { ReorderVerificationContext } from "../services";
@@ -79,12 +80,21 @@ export interface UsePositionNotificationsResult {
   reorderVerificationContext: ReorderVerificationContext | null;
   /**
    * The exact params `result` was computed from. Non-null only when
-   * `status === "ready"`. Lets what-if consumers (the borrow preview, the
-   * split-order warning) re-run the pure `calculate()` with overridden debt or
-   * vaults without touching this live path. `btcPrice` is the Spoke oracle's
-   * vBTC price, the price the Spoke liquidates at.
+   * `status === "ready"`. Lets what-if consumers (such as the borrow preview)
+   * re-run the pure `calculate()` with overridden debt or vaults without
+   * touching this live path. `btcPrice` is the Spoke oracle's vBTC price, the
+   * price the Spoke liquidates at.
    */
   params: CalculatorParams | null;
+  /**
+   * Price-free inputs for {@link findOptimalVaultOrder}. Non-null whenever
+   * active vaults and split risk parameters are readable and the position is
+   * available — including under `stale-price`, `no-price`, zero/dust debt, or
+   * while BTC price and peg-in config queries are still loading. Carries live
+   * `totalDebtUsd` so active-debt cascades match `calculate()`. Used by the
+   * split-order warning so Restore is gated only on its own inputs.
+   */
+  orderParams: VaultOrderParams | null;
   /**
    * The Spoke oracle's BTC price whenever it is readable and the Chainlink
    * feed is fresh, with or without a position to price. Null while either is
@@ -438,6 +448,45 @@ export function usePositionNotifications(
     isLiveHfFresh,
   ]);
 
+  const orderParams = useMemo((): VaultOrderParams | null => {
+    if (
+      paramsLoading ||
+      dashboardLoading ||
+      !connectedAddress ||
+      indexerError ||
+      isPositionUnavailable ||
+      !splitParams ||
+      splitParams.LB === null
+    ) {
+      return null;
+    }
+    const indexedVaults = collateralVaults.filter(
+      (entry) => entry.lifecycle === "active",
+    );
+    if (indexedVaults.length === 0) return null;
+    return {
+      vaults: indexedVaults.map((entry) => ({
+        id: entry.vaultId,
+        btc: entry.amountBtc,
+        name: `Vault ${entry.liquidationIndex + 1}`,
+      })),
+      CF: splitParams.CF,
+      THF: splitParams.THF,
+      LB: splitParams.LB,
+      expectedHF: splitParams.expectedHF,
+      totalDebtUsd: debtValueUsd,
+    };
+  }, [
+    paramsLoading,
+    dashboardLoading,
+    connectedAddress,
+    indexerError,
+    isPositionUnavailable,
+    splitParams,
+    collateralVaults,
+    debtValueUsd,
+  ]);
+
   const { result, status, reorderVerificationContext, params } = useMemo(
     () =>
       isPositionUnavailable
@@ -453,6 +502,7 @@ export function usePositionNotifications(
     isLoading,
     reorderVerificationContext,
     params,
+    orderParams,
     btcPriceUsd,
   };
 }

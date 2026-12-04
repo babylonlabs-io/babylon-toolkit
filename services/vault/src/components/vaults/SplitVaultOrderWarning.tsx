@@ -9,9 +9,9 @@ import { usePositionNotifications } from "@/applications/aave/hooks/usePositionN
 import { useReorderVaults } from "@/applications/aave/hooks/useReorderVaults";
 import { useSplitVaultOrder } from "@/applications/aave/hooks/useSplitVaultOrder";
 import {
-  calculate,
-  type CalculatorParams,
+  findOptimalVaultOrder,
   type Vault,
+  type VaultOrderParams,
 } from "@/applications/aave/positionNotifications";
 import { NotificationCard } from "@/components/shared/NotificationCard";
 import { isReorderBlocked } from "@/components/shared/protocolStatus";
@@ -24,27 +24,35 @@ import {
 
 /**
  * True when the "Apply Optimal Order" optimizer would move the position away
- * from `orderedIds` at once. Restoring such an order would only make the two
- * prompts recommend opposite orders, so the split warning defers to it.
- * Null when the optimizer cannot judge the order yet (no position params, or
+ * from `orderedIds` once debt is open. Restoring such an order would only make
+ * the two prompts recommend opposite orders, so the split warning defers to it.
+ * Evaluates the vault order using live debt when at or above dust and a
+ * positive reference debt at zero or dust debt, independent of BTC price, so
+ * zero-debt or stale-price states never mistake an early exit for agreement.
+ * Null when the optimizer cannot judge the order yet (missing order params or
  * a different vault set), so Restore must wait.
  */
 function optimizerRejectsOrder(
-  params: CalculatorParams | null,
+  orderParams: VaultOrderParams | null,
   orderedIds: readonly Hex[],
 ): boolean | null {
-  if (params === null) return null;
+  if (orderParams === null) return null;
+  if (orderParams.vaults.length !== orderedIds.length) return null;
   const vaultsById = new Map(
-    params.vaults.map((vault) => [vault.id.toLowerCase(), vault]),
+    orderParams.vaults.map((vault) => [vault.id.toLowerCase(), vault]),
   );
   const orderedVaults: Vault[] = [];
+  const seen = new Set<string>();
   for (const id of orderedIds) {
-    const vault = vaultsById.get(id.toLowerCase());
+    const key = id.toLowerCase();
+    if (seen.has(key)) return null;
+    const vault = vaultsById.get(key);
     if (!vault) return null;
+    seen.add(key);
     orderedVaults.push(vault);
   }
   return (
-    calculate({ ...params, vaults: orderedVaults }).optimalVaultOrder !== null
+    findOptimalVaultOrder({ ...orderParams, vaults: orderedVaults }) !== null
   );
 }
 
@@ -59,7 +67,7 @@ export function SplitVaultOrderWarning({
 }) {
   const { expectedVaultIds, hasMismatch, isError } =
     useSplitVaultOrder(currentVaultIds);
-  const { params } = usePositionNotifications(connectedAddress);
+  const { orderParams } = usePositionNotifications(connectedAddress);
   const { executeReorder, isProcessing, pendingWrite, error, notice } =
     useReorderVaults();
   const { applyReorderedOrder } = useReorderOverride();
@@ -74,8 +82,8 @@ export function SplitVaultOrderWarning({
     () =>
       expectedVaultIds === null
         ? null
-        : optimizerRejectsOrder(params, expectedVaultIds),
-    [params, expectedVaultIds],
+        : optimizerRejectsOrder(orderParams, expectedVaultIds),
+    [orderParams, expectedVaultIds],
   );
 
   if (isError) {

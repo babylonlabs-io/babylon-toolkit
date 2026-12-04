@@ -1224,3 +1224,230 @@ describe("usePositionNotifications — position unavailable", () => {
     expect(result.current.reorderVerificationContext).not.toBeNull();
   });
 });
+
+describe("usePositionNotifications — price-free orderParams", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    setDashboardState();
+    setHappyPrices();
+    setSpokeBtcPrice(60_000);
+    setHappySplitParams();
+    setPegInConfig();
+  });
+
+  it("exposes orderParams under stale-price even though cascade params are null", () => {
+    setDashboardState({
+      collateralVaults: [
+        makeVault(VAULT_A, 0.0143, 0),
+        makeVault(VAULT_B, 0.0357, 1),
+      ],
+      debtValueUsd: 0,
+    });
+    mockUsePrices.mockReturnValue({
+      prices: { BTC: 60_000 },
+      metadata: { BTC: { isStale: true, fetchFailed: false } },
+    });
+
+    const { result } = renderHook(() => usePositionNotifications(USER));
+
+    expect(result.current.status).toBe("stale-price");
+    expect(result.current.params).toBeNull();
+    expect(result.current.orderParams).toEqual({
+      vaults: [
+        { id: VAULT_A, btc: 0.0143, name: "Vault 1" },
+        { id: VAULT_B, btc: 0.0357, name: "Vault 2" },
+      ],
+      CF: 0.7,
+      THF: 1.1,
+      LB: 1.05,
+      expectedHF: 0.95,
+      totalDebtUsd: 0,
+    });
+  });
+
+  it("exposes orderParams while BTC price and peg-in config are still loading", () => {
+    setDashboardState({
+      collateralVaults: [
+        makeVault(VAULT_A, 0.0143, 0),
+        makeVault(VAULT_B, 0.0357, 1),
+      ],
+      debtValueUsd: 0,
+    });
+    mockUseAaveReservePrice.mockReturnValue({
+      priceUsd: null,
+      isLoading: true,
+      isPriceStale: true,
+      error: null,
+      priceChangedAt: SPOKE_PRICE_CHANGED_AT,
+    });
+    mockUseQuery.mockReturnValue({ data: undefined, isLoading: true });
+
+    const { result } = renderHook(() => usePositionNotifications(USER));
+
+    expect(result.current.status).toBe("loading");
+    expect(result.current.params).toBeNull();
+    expect(result.current.orderParams?.vaults).toHaveLength(2);
+  });
+
+  it("withholds orderParams when the position read is unavailable", () => {
+    setDashboardState({
+      collateralVaults: [
+        makeVault(VAULT_A, 0.0143, 0),
+        makeVault(VAULT_B, 0.0357, 1),
+      ],
+      isPositionUnavailable: true,
+    });
+
+    const { result } = renderHook(() => usePositionNotifications(USER));
+    expect(result.current.orderParams).toBeNull();
+  });
+
+  it("withholds orderParams when split risk LB is missing", () => {
+    setDashboardState({
+      collateralVaults: [
+        makeVault(VAULT_A, 0.0143, 0),
+        makeVault(VAULT_B, 0.0357, 1),
+      ],
+    });
+    mockUseVaultSplitParams.mockReturnValue({
+      params: {
+        CF: 0.7,
+        THF: 1.1,
+        LB: null,
+        bonusCurve: null,
+        expectedHF: 0.95,
+      },
+      isLoading: false,
+      error: null,
+    });
+
+    const { result } = renderHook(() => usePositionNotifications(USER));
+    expect(result.current.orderParams).toBeNull();
+  });
+
+  it("withholds orderParams when indexerError is present", () => {
+    setDashboardState({
+      collateralVaults: [
+        makeVault(VAULT_A, 0.0143, 0),
+        makeVault(VAULT_B, 0.0357, 1),
+      ],
+      indexerError: new Error("indexer unavailable"),
+    });
+
+    const { result } = renderHook(() => usePositionNotifications(USER));
+    expect(result.current.orderParams).toBeNull();
+  });
+
+  it("withholds orderParams while dashboard state is loading", () => {
+    setDashboardState({
+      collateralVaults: [
+        makeVault(VAULT_A, 0.0143, 0),
+        makeVault(VAULT_B, 0.0357, 1),
+      ],
+      isLoading: true,
+    });
+
+    const { result } = renderHook(() => usePositionNotifications(USER));
+    expect(result.current.orderParams).toBeNull();
+  });
+
+  it("withholds orderParams while split risk parameters are loading", () => {
+    setDashboardState({
+      collateralVaults: [
+        makeVault(VAULT_A, 0.0143, 0),
+        makeVault(VAULT_B, 0.0357, 1),
+      ],
+    });
+    mockUseVaultSplitParams.mockReturnValue({
+      params: {
+        THF: 1.1,
+        expectedHF: 0.95,
+        CF: 0.7,
+        LB: 1.05,
+        bonusCurve: FLAT_BONUS_CURVE,
+        maxLB: 1.05,
+      },
+      isLoading: true,
+    });
+
+    const { result } = renderHook(() => usePositionNotifications(USER));
+    expect(result.current.orderParams).toBeNull();
+  });
+
+  it("withholds orderParams when no wallet is connected", () => {
+    setDashboardState({
+      collateralVaults: [
+        makeVault(VAULT_A, 0.0143, 0),
+        makeVault(VAULT_B, 0.0357, 1),
+      ],
+    });
+
+    const { result } = renderHook(() => usePositionNotifications(undefined));
+    expect(result.current.orderParams).toBeNull();
+  });
+
+  it("excludes non-active vaults from orderParams", () => {
+    const activatingVault = {
+      ...makeVault(VAULT_B, 0.0357, Number.MAX_SAFE_INTEGER),
+      lifecycle: "activating" as const,
+    };
+    const withdrawingVault = {
+      ...makeVault(
+        "0xcccc000000000000000000000000000000000000000000000000000000000003" as Hex,
+        0.01,
+        1,
+      ),
+      lifecycle: "withdrawing" as const,
+    };
+    setDashboardState({
+      collateralVaults: [
+        makeVault(VAULT_A, 0.0143, 0),
+        activatingVault,
+        withdrawingVault,
+      ],
+    });
+
+    const { result } = renderHook(() => usePositionNotifications(USER));
+    expect(result.current.orderParams?.vaults).toEqual([
+      { id: VAULT_A, btc: 0.0143, name: "Vault 1" },
+    ]);
+  });
+
+  it("returns null orderParams when no vaults are active", () => {
+    const activatingVault = {
+      ...makeVault(VAULT_B, 0.0357, Number.MAX_SAFE_INTEGER),
+      lifecycle: "activating" as const,
+    };
+    const withdrawingVault = {
+      ...makeVault(
+        "0xcccc000000000000000000000000000000000000000000000000000000000003" as Hex,
+        0.01,
+        1,
+      ),
+      lifecycle: "withdrawing" as const,
+    };
+    setDashboardState({
+      collateralVaults: [activatingVault, withdrawingVault],
+    });
+
+    const { result } = renderHook(() => usePositionNotifications(USER));
+    expect(result.current.orderParams).toBeNull();
+  });
+
+  it("forwards live debtValueUsd on orderParams and updates it when debt changes", () => {
+    const vaults = [
+      makeVault(VAULT_A, 0.0143, 0),
+      makeVault(VAULT_B, 0.0357, 1),
+    ];
+    setDashboardState({ collateralVaults: vaults, debtValueUsd: 1200 });
+
+    const { result, rerender } = renderHook(() =>
+      usePositionNotifications(USER),
+    );
+    expect(result.current.orderParams?.totalDebtUsd).toBe(1200);
+
+    setDashboardState({ collateralVaults: vaults, debtValueUsd: 25_000 });
+    rerender();
+    expect(result.current.orderParams?.totalDebtUsd).toBe(25_000);
+  });
+});
