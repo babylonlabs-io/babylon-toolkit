@@ -1289,7 +1289,7 @@ describe("usePositionNotifications — price-free orderParams", () => {
     expect(result.current.orderParams?.vaults).toHaveLength(2);
   });
 
-  it("withholds orderParams when the position read or split risk parameters are unavailable", () => {
+  it("withholds orderParams when the position read is unavailable", () => {
     setDashboardState({
       collateralVaults: [
         makeVault(VAULT_A, 0.0143, 0),
@@ -1298,11 +1298,11 @@ describe("usePositionNotifications — price-free orderParams", () => {
       isPositionUnavailable: true,
     });
 
-    const { result: unavailable } = renderHook(() =>
-      usePositionNotifications(USER),
-    );
-    expect(unavailable.current.orderParams).toBeNull();
+    const { result } = renderHook(() => usePositionNotifications(USER));
+    expect(result.current.orderParams).toBeNull();
+  });
 
+  it("withholds orderParams when split risk LB is missing", () => {
     setDashboardState({
       collateralVaults: [
         makeVault(VAULT_A, 0.0143, 0),
@@ -1321,13 +1321,11 @@ describe("usePositionNotifications — price-free orderParams", () => {
       error: null,
     });
 
-    const { result: missingLb } = renderHook(() =>
-      usePositionNotifications(USER),
-    );
-    expect(missingLb.current.orderParams).toBeNull();
+    const { result } = renderHook(() => usePositionNotifications(USER));
+    expect(result.current.orderParams).toBeNull();
   });
 
-  it("withholds orderParams on indexerError, loading states, and disconnected wallet", () => {
+  it("withholds orderParams when indexerError is present", () => {
     setDashboardState({
       collateralVaults: [
         makeVault(VAULT_A, 0.0143, 0),
@@ -1335,11 +1333,12 @@ describe("usePositionNotifications — price-free orderParams", () => {
       ],
       indexerError: new Error("indexer unavailable"),
     });
-    expect(
-      renderHook(() => usePositionNotifications(USER)).result.current
-        .orderParams,
-    ).toBeNull();
 
+    const { result } = renderHook(() => usePositionNotifications(USER));
+    expect(result.current.orderParams).toBeNull();
+  });
+
+  it("withholds orderParams while dashboard state is loading", () => {
     setDashboardState({
       collateralVaults: [
         makeVault(VAULT_A, 0.0143, 0),
@@ -1347,11 +1346,12 @@ describe("usePositionNotifications — price-free orderParams", () => {
       ],
       isLoading: true,
     });
-    expect(
-      renderHook(() => usePositionNotifications(USER)).result.current
-        .orderParams,
-    ).toBeNull();
 
+    const { result } = renderHook(() => usePositionNotifications(USER));
+    expect(result.current.orderParams).toBeNull();
+  });
+
+  it("withholds orderParams while split risk parameters are loading", () => {
     setDashboardState({
       collateralVaults: [
         makeVault(VAULT_A, 0.0143, 0),
@@ -1369,19 +1369,24 @@ describe("usePositionNotifications — price-free orderParams", () => {
       },
       isLoading: true,
     });
-    expect(
-      renderHook(() => usePositionNotifications(USER)).result.current
-        .orderParams,
-    ).toBeNull();
 
-    setHappySplitParams();
-    expect(
-      renderHook(() => usePositionNotifications(undefined)).result.current
-        .orderParams,
-    ).toBeNull();
+    const { result } = renderHook(() => usePositionNotifications(USER));
+    expect(result.current.orderParams).toBeNull();
   });
 
-  it("excludes non-active vaults from orderParams and returns null when none are active", () => {
+  it("withholds orderParams when no wallet is connected", () => {
+    setDashboardState({
+      collateralVaults: [
+        makeVault(VAULT_A, 0.0143, 0),
+        makeVault(VAULT_B, 0.0357, 1),
+      ],
+    });
+
+    const { result } = renderHook(() => usePositionNotifications(undefined));
+    expect(result.current.orderParams).toBeNull();
+  });
+
+  it("excludes non-active vaults from orderParams", () => {
     const activatingVault = {
       ...makeVault(VAULT_B, 0.0357, Number.MAX_SAFE_INTEGER),
       lifecycle: "activating" as const,
@@ -1402,18 +1407,31 @@ describe("usePositionNotifications — price-free orderParams", () => {
       ],
     });
 
-    const { result: mixed } = renderHook(() => usePositionNotifications(USER));
-    expect(mixed.current.orderParams?.vaults).toEqual([
+    const { result } = renderHook(() => usePositionNotifications(USER));
+    expect(result.current.orderParams?.vaults).toEqual([
       { id: VAULT_A, btc: 0.0143, name: "Vault 1" },
     ]);
+  });
 
+  it("returns null orderParams when no vaults are active", () => {
+    const activatingVault = {
+      ...makeVault(VAULT_B, 0.0357, Number.MAX_SAFE_INTEGER),
+      lifecycle: "activating" as const,
+    };
+    const withdrawingVault = {
+      ...makeVault(
+        "0xcccc000000000000000000000000000000000000000000000000000000000003" as Hex,
+        0.01,
+        1,
+      ),
+      lifecycle: "withdrawing" as const,
+    };
     setDashboardState({
       collateralVaults: [activatingVault, withdrawingVault],
     });
-    const { result: noneActive } = renderHook(() =>
-      usePositionNotifications(USER),
-    );
-    expect(noneActive.current.orderParams).toBeNull();
+
+    const { result } = renderHook(() => usePositionNotifications(USER));
+    expect(result.current.orderParams).toBeNull();
   });
 
   it("forwards live debtValueUsd on orderParams and updates it when debt changes", () => {

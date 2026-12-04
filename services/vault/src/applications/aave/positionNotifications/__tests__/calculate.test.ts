@@ -375,6 +375,12 @@ describe("calculate", () => {
     expect(result.optimalVaultOrder).toBeNull();
   });
 
+  it("weird-params — treats NaN risk params as invalid seized fraction", () => {
+    const result = calculate(makeParams([v(1.0)], { CF: Number.NaN }));
+    expect(result.groups).toEqual([]);
+    expect(hasWarning(result.warnings, "weird-params")).toBe(true);
+  });
+
   // ── Group breakdown uses the current on-chain order ──────────
 
   it("group breakdown follows the current order, not the optimal one", () => {
@@ -1468,14 +1474,16 @@ describe("findOptimalVaultOrder", () => {
     ]);
   });
 
-  it("falls back to reference debt for sub-threshold dust debt and non-finite totalDebtUsd", () => {
+  it("falls back to reference debt when totalDebtUsd is below dust", () => {
     const dustOrder = findOptimalVaultOrder({
       vaults: [v(0.0357), v(0.0143)],
       ...TESTNET_PARAMS,
       totalDebtUsd: 0.005,
     });
     expect(dustOrder?.map((vault) => vault.btc)).toEqual([0.0143, 0.0357]);
+  });
 
+  it("falls back to reference debt when totalDebtUsd is non-finite", () => {
     const infiniteDebtOrder = findOptimalVaultOrder({
       vaults: [v(0.0357), v(0.0143), v(0.01)],
       ...TESTNET_PARAMS,
@@ -1486,7 +1494,7 @@ describe("findOptimalVaultOrder", () => {
     ]);
   });
 
-  it("returns null when raw seized fraction exceeds 1 and treats NaN risk params as weird-params in calculate", () => {
+  it("returns null when raw seized fraction exceeds 1", () => {
     const vaults = [v(0.005), v(0.995)];
 
     expect(
@@ -1496,18 +1504,9 @@ describe("findOptimalVaultOrder", () => {
         THF: 0.8,
       }),
     ).toBeNull();
-
-    const nanParams = calculate(
-      makeParams([v(0.0357), v(0.0143)], {
-        ...TESTNET_PARAMS,
-        CF: Number.NaN,
-      }),
-    );
-    expect(nanParams.groups).toEqual([]);
-    expect(hasWarning(nanParams.warnings, "weird-params")).toBe(true);
   });
 
-  it("returns null without DP failure for negative or non-finite vault amounts", () => {
+  it("returns null without DP failure for negative vault amounts", () => {
     const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
     try {
       expect(
@@ -1516,12 +1515,30 @@ describe("findOptimalVaultOrder", () => {
           ...TESTNET_PARAMS,
         }),
       ).toBeNull();
+      expect(errorSpy).not.toHaveBeenCalled();
+    } finally {
+      errorSpy.mockRestore();
+    }
+  });
+
+  it("returns null without DP failure for NaN vault amounts", () => {
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
       expect(
         findOptimalVaultOrder({
           vaults: [v(Number.NaN), v(1)],
           ...TESTNET_PARAMS,
         }),
       ).toBeNull();
+      expect(errorSpy).not.toHaveBeenCalled();
+    } finally {
+      errorSpy.mockRestore();
+    }
+  });
+
+  it("returns null without DP failure when vault amounts overflow to Infinity", () => {
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
       expect(
         findOptimalVaultOrder({
           vaults: [v(Number.MAX_VALUE), v(Number.MAX_VALUE)],
