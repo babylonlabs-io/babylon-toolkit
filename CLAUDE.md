@@ -94,7 +94,7 @@ These paths handle irreversible value movement. An AI-generated mistake here is 
 
 ### 4. Vault-secret derivation (frozen on-chain-binding API)
 
-- Files (all marked `@stability frozen` in JSDoc):
+- Files (the TypeScript ones are marked `@stability frozen` in JSDoc):
   - `packages/babylon-ts-sdk/src/tbv/core/vault-secrets/context.ts` — `buildVaultContext`, `buildFundingOutpointsCommitment`
   - `packages/babylon-ts-sdk/src/tbv/core/vault-secrets/deriveVaultRoot.ts` — `deriveVaultRoot`, `VAULT_APP_NAME`
   - `packages/babylon-ts-sdk/src/tbv/core/vault-secrets/index.ts` — re-exports `expandAuthAnchor`, `expandHashlockSecret`, `expandWotsSeed` from the SDK's lazy WASM boundary
@@ -103,6 +103,8 @@ These paths handle irreversible value movement. An AI-generated mistake here is 
   - `packages/babylon-tbv-rust-wasm/src/index-node.ts` — node-side async wrappers for the three expanders
   - `packages/babylon-tbv-rust-wasm/src/delegatedClaim.ts` — `wotsKeypairFromSeed`, the claim-time re-derivation of the WOTS keypair the on-chain `depositorWotsPkHash` commits to
   - `packages/babylon-tbv-rust-wasm/scripts/build-wasm.js` — `VAULT_WASM_COMMIT` pin (the vault-wasm facade at this commit, and the btc-vault revs it bundles, are the byte-level source of truth for the HKDF `info` encoding, labels, and i2osp prefixes)
+  - `packages/babylon-tbv-rust-wasm/dist/generated/vault_wasm_bg.wasm` — the committed engine binary npm consumers receive, whose expanders produce these secrets; `tests/build-wasm-pin.test.mjs` pins its sha256, so swapping it, even for a rebuild of an unchanged pin, is reviewed like a bump of `VAULT_WASM_COMMIT`. A binary has no lines to explain, so for this file three checks replace the explain-every-line requirement: ts-sdk's tests pass in CI against it, including the golden vectors that run through it, among them `vault-secrets/__tests__/expand.test.ts`, `services/delegated-claim/__tests__/wotsKeypair.golden.test.ts`, `wasm/__tests__/challengeAssertOutputConnector.test.ts` and the pinned facade vectors in `primitives/psbt/__tests__/pegin.test.ts`; the same change sets `PINNED_WASM_SHA256` to its sha256; and a reviewer confirms that the btc-vault and babe revisions in its embedded `.cargo/git/checkouts/` paths match vault-wasm's `Cargo.lock` at `VAULT_WASM_COMMIT`. That last check pins the bundled crates only: vault-wasm's own code leaves no path in the binary, so nothing ties the binary to that commit itself
+  - `packages/babylon-tbv-rust-wasm/tests/build-wasm-pin.test.mjs` — `PINNED_WASM_SHA256`, the binary's sha256 pin: a different binary fails the package's tests until the constant is updated, so deleting or weakening that check removes the control. The file also checks that `build-wasm.js` refuses a release tag that resolves to another commit
   - `packages/babylon-ts-sdk/src/tbv/core/wots/blockDerivation.ts` — `deriveWotsBlocksFromSeed`, `computeWotsBlockPublicKeysHash`
 - The orchestrator that composes these primitives:
   - `packages/babylon-ts-sdk/src/tbv/core/managers/PeginManager.ts` — `PeginManager.preparePegin` (sizing → `deriveVaultRoot` → per-vault expand → commit pass with `htlcVout === index` invariant). The wrapper API may evolve; the underlying frozen primitives must not.

@@ -99,7 +99,9 @@ rubric below.
     `.../services/deposit/runDepositorPresignFlow.ts`)
   - The frozen vault-secret derivation API and the `VAULT_WASM_COMMIT` pin
     (`packages/babylon-ts-sdk/src/tbv/core/vault-secrets/`,
-    `packages/babylon-tbv-rust-wasm/scripts/build-wasm.js`)
+    `packages/babylon-tbv-rust-wasm/scripts/build-wasm.js`,
+    `packages/babylon-tbv-rust-wasm/dist/generated/vault_wasm_bg.wasm`,
+    `packages/babylon-tbv-rust-wasm/tests/build-wasm-pin.test.mjs`)
   - Pinning each VP token subject to its authoritative on-chain operation key:
     the key frozen at the vault's VP epoch, for both the JSON-RPC and gRPC subjects
     (`packages/babylon-ts-sdk/src/tbv/core/clients/vault-provider/auth/serverIdentity.ts`)
@@ -195,8 +197,9 @@ that reaches a signature.
   that is invalid. Wallet support for the non-standard taproot script-path flags is genuinely
   inconsistent — this is an observed condition, not a hypothetical.
 - **F. Supply chain attacker.** A malicious npm release inside the dependency tree, a compromised
-  GitHub Action, or a hostile revision of the external `vault-wasm` repository that
-  `build-wasm.js` clones at build time.
+  GitHub Action, a hostile revision of the external `vault-wasm` repository that
+  `build-wasm.js` clones when the WASM binary is rebuilt, or a swapped binary committed in place of
+  `packages/babylon-tbv-rust-wasm/dist/generated/vault_wasm_bg.wasm`.
 - **G. Operator misconfiguration.** A wrong or missing `NEXT_PUBLIC_*` value at build time. Because
   every deployment parameter — contract addresses, RPC URL, chain id, screening endpoint — is a
   build-time environment variable baked into a static bundle, a config mistake ships as a release.
@@ -406,7 +409,8 @@ readable form those implementers build from; and a migration plan for in-flight 
 ### The `VAULT_WASM_COMMIT` pin
 
 `packages/babylon-tbv-rust-wasm/scripts/build-wasm.js` pins `VAULT_WASM_COMMIT` and clones the
-external vault-wasm facade repository **at build time**. That commit — and the `btc-vault` revisions
+external vault-wasm facade repository **when the binary is rebuilt** (`pnpm run build-wasm`, run by
+hand; the package's `build` does not run it). That commit — and the `btc-vault` revisions
 it bundles — is the byte-level source of truth for the HKDF `info` encoding, labels, and i2osp
 prefixes.
 
@@ -415,9 +419,15 @@ Two consequences, both easy to underrate:
 - **A bump of this constant is equivalent to editing the frozen API.** If it changes any expander's
   output, it rotates every user's secrets. Re-run the JS golden-vector gate on every bump, without
   exception.
-- **It is a build-time network dependency on another repository.** The build fetches and executes
-  code from a remote git revision. The pin is what makes that safe; a floating branch or a
+- **Rebuilding the binary is a network dependency on another repository.** `build-wasm.js` fetches
+  and executes code from a remote git revision. The pin is what makes that safe; a floating branch or a
   force-pushed tag would not be. See _Supply chain_.
+
+What ships is not a build from the pin but the committed
+`packages/babylon-tbv-rust-wasm/dist/generated/vault_wasm_bg.wasm`, whose sha256
+`tests/build-wasm-pin.test.mjs` pins. The binary embeds its builder's paths, so a faithful rebuild
+of an unchanged pin on another machine has a new hash, and review cannot tell it from a binary whose
+expanders differ. Treat any swap of that file as a bump: re-run the gate, then update the hash.
 
 ### HTLC secret and activation
 
@@ -1152,9 +1162,15 @@ critical path.
 ### The WASM build dependency
 
 `packages/babylon-tbv-rust-wasm/scripts/build-wasm.js` clones an external repository at a pinned
-commit and compiles it during the build. The pin is the entire control: it is what turns
-"execute code from a remote repo" into "execute this exact reviewed revision". A branch reference,
-a mutable tag, or a skipped verification would remove it. See also _The `VAULT_WASM_COMMIT` pin_ —
+commit and compiles it. It rebuilds the binary only when run by hand, never in CI or in the
+package's `build`: CI runs it only from `tests/build-wasm-pin.test.mjs`, with stubbed tools and a
+local stand-in remote, to check that it refuses a moved tag. Its output is committed under
+`dist/generated/`, and the committed `vault_wasm_bg.wasm` is what ships. Two
+controls cover it. The pin turns "execute code from a remote repo" into "execute this exact
+reviewed revision"; a branch reference, a mutable tag, or a skipped verification would remove it.
+The sha256 that `tests/build-wasm-pin.test.mjs` pins ties the shipped binary to a reviewed text
+change: a different binary fails the package's tests, which run before every publish, until the
+hash is updated, and a change to the binary is a critical-path change. See also _The `VAULT_WASM_COMMIT` pin_ —
 the same constant is simultaneously a supply-chain pin and a protocol-compatibility pin, and the two
 roles have different review requirements. Satisfy both.
 
@@ -1338,7 +1354,7 @@ only repository-local safeguards.
 | Ledger signer       | —         | With `__LEDGER_VAULT_APDU_TRACE__` on, a transport error is logged as the raw caught `error` object, which may carry APDU payload bytes | Payload bytes (keys, context preimage) in a debugging session's console; the same error is rethrown, and the wallet-connector copies a DMK error's `originalError.message` (or its `_tag`), or an `Error`'s `message`, into the returned `WalletError` and keeps the object as `cause`, while `withWalletErrorMapping` (every call through the wrapped sender: derive, approve, GET_VAULT_STATE, and the depositor-pubkey and policy reads) rethrows an unrecognised error raw, so whatever it carries also reaches the dApp's error handling without tracing | **Known gap** — normal traces print header, status word and length only; the error branch is unsanitized, and whether DMK transport errors include payload bytes is not established | log a fixed message and an allowlisted error classification, never the error object, its `message` or its `originalError.message`, and rethrow a sanitized error on every path, the raw-rethrow branch of `withWalletErrorMapping` included |
 | Ledger signer       | —         | A PSBT carrying `PSBT_GLOBAL_VERSION = 2` and a conflicting `PSBT_GLOBAL_UNSIGNED_TX` passes `prepareSignPsbt`: the vendored `normalizeToV2` keeps the v2 fields for the device model, bitcoinjs builds the merge target from `UNSIGNED_TX` | The device signs one transaction and the signature is merged into another; the replay identity (`unsignedTxid`, `signingRequestKey`) and the flow classifications (`classifyRefundPsbt`, `classifyReclaimPsbt`, `classifyDelegatedClaimPsbt`, which decide standalone-or-intent signing, the zero-I/O refund pins and the claim kind) are computed from the transaction the device does not sign | **Known gap** — the SDK builders emit v0 PSBTs only, and the SDK verifies returned signatures against the requested PSBT downstream; the signer itself does not reject the hybrid | reject a PSBT whose global map carries `PSBT_GLOBAL_VERSION` in `prepareSignPsbt`, before device I/O |
 | Vault secrets       | —/E       | Wallet derives the vault root under another account (switched during the derive popup) while funding and registration use the depositor snapshot | Deposit stuck until the refund timelock; secrets cannot be re-derived on resume | Adapter re-reads the selected account and refuses on any identity event the extension reports across the derive; `preparePegin` re-checks the reported key; flow aborts before PoP. **Known gap**: an unobserved switch away and back before the post-derive read (no or late identity event; the whole popup for a wallet that binds at call time), a same-key network switch on such an extension, or a hostile wallet; closing it needs a wallet-attested derivation key | `PeginManager.test.ts`, adapter `deriveContextHash.test.ts` |
-| Vault secrets       | F/G       | `VAULT_WASM_COMMIT` bump rotates expander output                                  | **Permanent loss of access for every in-flight deposit**                | Frozen API; JS + Rust golden-vector gates on every bump                                                         | `vault-secrets/__tests__/expand.test.ts`, `golden_vectors_pinned` |
+| Vault secrets       | F/G       | `VAULT_WASM_COMMIT` bump or swap of the committed `vault_wasm_bg.wasm` rotates expander or WOTS keypair output | **Permanent loss of access for every in-flight deposit**                | Frozen API; JS + Rust golden-vector gates on every bump; sha256 pin on the committed binary                     | `vault-secrets/__tests__/expand.test.ts`, `delegated-claim/__tests__/wotsKeypair.golden.test.ts`, `golden_vectors_pinned`, `tests/build-wasm-pin.test.mjs` |
 | Activation          | —         | Wrong preimage submitted to `activateVaultWithSecret`                             | Funds permanently locked                                                | SDK pre-check when `hashlock` is supplied; the vault app always supplies it                                     | SDK `activateVault` tests                                         |
 | Activation          | —/C       | The wallet's gas estimate lands on the registry's catch-and-redeem path, so the activation transaction succeeds but redeems the vault instead of activating it | Position never opened; the BTC returns through the VP payout with the secret public in calldata | `planActivationGasLimit` searches the limit with `eth_simulateV1`, starting from the registry's `minActivationGas` gate as a provably failing lower bound (`BTCVaultRegistry.sol:728 @102e78c5`), and refuses a limit at which the registry emits the depositor-key `VaultClaimableBy`; the chosen limit is re-checked as the send's pre-flight and passed to the wallet | `activationGasLimit.test.ts`, `vaultActivationService.test.ts` |
 | Activation          | B/—       | The deposit form's cap check reads a cached `maxVaultsPerPosition` and an indexer vault count, so a deposit into a position that is already full, or that the depositor's own unactivated deposits will fill (a concurrent tab, an earlier session), is registered and its Pre-PegIn broadcast | The registry redeems the vault at activation instead of activating it: the ETH peg-in fee, the activation gas and the BTC claim costs are lost, and the BTC returns through the VP payout | A fresh, fail-closed on-chain check before a new deposit's chain switch and every signing prompt (only the BTC wallet's liveness probe, which can ask a locked wallet to unlock, runs earlier), before each registration attempt, and before every new or resumed Pre-PegIn broadcast: the vault's application is asked `allowedToDeposit` for the deposit plus the depositor's other Pending and Verified vaults in that application, read from the registry's `getDepositorVaultIds` and each vault's on-chain status, never from the indexer; every chain read of one check is pinned to one block (the head less a small lag), so a load-balanced RPC answering from nodes at different heights cannot make a vault that activates mid-check disappear from both counts. At broadcast a Pending vault registered after the deposit is left out only when the mempool API answers "not found" for its Pre-PegIn (it has locked nothing, and its own broadcast check counts this deposit if its client runs this check); any other answer or a failed lookup counts it, and a refusal that rests on a failed lookup is reported as "couldn't check", not "full". So of two unbroadcast registered deposits that fit only one at a time the earlier is broadcast and the later refused. **Residual:** the reads reserve nothing, so a concurrent activation or broadcast, a limit change after the last check, a deposit registered in the blocks the pinned reads lag behind, a later deposit whose client does not run this check and broadcasts after this one's check, or a mempool API that denies a later deposit's broadcast Pre-PegIn can still lead to a redeem (closing it needs a contract-side reservation); a Pending vault past its acknowledgment window or a Verified vault past its activation window is over-counted until its expiry is reported, so an abandoned deposit holds its room until then; the later of two unbroadcast registered deposits that fit only one at a time loses its peg-in fee | `positionCapacity.test.ts`, `depositorVaultIds.test.ts`, `useDepositFlow.test.tsx`, E2E `position-capacity.spec.ts`, E2E `--inject-position-full` |
@@ -1459,8 +1475,8 @@ When changing this repository, explicitly consider:
 - [ ] Does the change touch a path in
       [CLAUDE.md → CRITICAL PATHS](CLAUDE.md#critical-paths--human-review-required)? If yes: two
       code-owner approvals, the author can walk every changed line unaided (for generated golden
-      vectors: reviewer-repeated re-derivation instead), and the per-path rule is
-      satisfied. Say so in the PR description.
+      vectors: reviewer-repeated re-derivation instead; for the committed WASM binary: the checks
+      its CLAUDE.md entry names), and the per-path rule is satisfied. Say so in the PR description.
 - [ ] **New value crossing the WASM boundary:** is it asserted before use? Does anything downstream
       sign it, and if so is it cross-checked against an independent computation?
 - [ ] **Any change to fee math or UTXO selection:** does the other implementation still produce the
@@ -1469,7 +1485,8 @@ When changing this repository, explicitly consider:
       input or an amount without re-derivation? This is blocking.
 - [ ] **Any change to the challenger-set derivation:** does exact `local ∪ universal` equality still
       hold, in both directions?
-- [ ] **Any change under `vault-secrets/`, `wots/`, or `VAULT_WASM_COMMIT`:** treat as a hard fork.
+- [ ] **Any change under `vault-secrets/` or `wots/`, to `VAULT_WASM_COMMIT`, or to the committed
+      `vault_wasm_bg.wasm`:** treat as a hard fork.
       Golden vectors on both sides, docs, migration plan — or do not merge.
 - [ ] **New external data source or a new field from an existing one:** is the response validated at
       runtime? Is there a timeout and a size bound? Does a failure fail closed?

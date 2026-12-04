@@ -1,11 +1,8 @@
-# Build outputs (TypeScript compilation)
-dist/*.js
-dist/*.d.ts
-dist/*.map
-dist/tsconfig.lib.tsbuildinfo
-
-# Keep WASM files checked into git
-!dist/generated/
+# Build outputs (TypeScript compilation): all of dist, at any depth, except
+# the committed WASM engine in dist/generated. The root .gitignore leaves this
+# package's dist to these two rules.
+/dist/*
+!/dist/generated/
 
 # Temporary build directories
 vault-wasm-temp/

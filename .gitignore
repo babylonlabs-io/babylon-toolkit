@@ -2,6 +2,10 @@
 
 # compiled output
 dist
+# The WASM package commits its engine under dist/generated; its own .gitignore
+# ignores the rest of its dist. nx skips root-ignored files, so without this
+# a change to the binary affects no project, runs no test and releases nothing.
+!packages/babylon-tbv-rust-wasm/dist
 tmp
 out-tsc
 __pycache__/
