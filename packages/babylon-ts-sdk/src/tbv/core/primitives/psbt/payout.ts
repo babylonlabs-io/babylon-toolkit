@@ -21,7 +21,6 @@ import { deriveLocalChallengers } from "../challengers";
 import { createPayoutScript } from "../scripts/payout";
 import {
   TAPSCRIPT_LEAF_VERSION,
-  deriveBip86ScriptPubKeyHex,
   hexToUint8Array,
   isValidHex,
   stripHexPrefix,
@@ -136,7 +135,7 @@ export interface PayoutParams {
   /**
    * On-chain registered depositor payout scriptPubKey (hex, 0x optional).
    * Expected outs[0].script for VP- and depositor-claimer roles; unused for
-   * VK-claimer (its outs[0].script is derived from `claimerBtcPubkey`).
+   * VK-claimer (its outs[0].script comes from `vkClaimerPayoutScriptPubKeys`).
    */
   registeredPayoutScriptPubKey: string;
 
@@ -180,19 +179,13 @@ export interface PayoutParams {
    * Every VK claimer must be present: a claimer missing from the map is an
    * error rather than a cue to derive BIP-86, because a gap means resolution
    * was incomplete and we do not know what that keeper registered.
-   *
-   * Each entry accepts either that registered script or the BIP-86 default of
-   * the same bonded key, so graphs built before btc-vault#2440 remain signable
-   * — see {@link acceptedPayoutScriptHexes} for why that is required and when
-   * it can be dropped.
    */
   vkClaimerPayoutScriptPubKeys: Readonly<Record<string, string>>;
 
   /**
    * RFC-006. Expected `outs[1].script` for the VP-claimer commission output,
    * from `BTCVaultRegistry.getPayoutScriptAtEpoch` at the vault's frozen
-   * `vpKeyEpoch`. The BIP-86 default of the bonded VP key is accepted alongside
-   * it — see {@link acceptedPayoutScriptHexes}.
+   * `vpKeyEpoch`.
    */
   vpCommissionScriptPubKey: string;
 }
@@ -544,79 +537,6 @@ function assemblePayoutPsbt(
 }
 
 /**
- * The scriptPubKeys a payout output may legitimately pay for `bondedPubkey`.
- *
- * ## What this is
- *
- * A deliberate dual-accept: both the operator's RFC-006 **registered** payout
- * script and the **BIP-86 default** of its bonded operation key are treated as
- * valid destinations for the same output.
- *
- * ## Why both forms exist
- *
- * A vault provider running a daemon that predates btc-vault#2440 computes
- * operator payout destinations itself, via BIP-86 over the bonded operation
- * key. From #2440 onward it reads them from the registry instead
- * (`getPayoutScriptAtEpoch`), so an operator can point payouts at cold custody.
- *
- * The two forms are not a transition state that resolves on its own. A payout
- * graph is built once, at BaBe Setup, and is **never rebuilt** — so a vault
- * whose graph was built before its network's #2440 upgrade pays BIP-86 for the
- * rest of its life. Accepting only the registered form makes every such vault
- * permanently unsignable: the depositor can never complete the deposit, and
- * the BTC is already committed by then. Confirmed on devnet 2026-08-04, where
- * a pre-upgrade vault failed exactly this way.
- *
- * ## Why this is not a weakening
- *
- * Both candidates are derived here from on-chain state — the registry read and
- * a local BIP-86 derivation over the bonded key. Neither is taken from the VP's
- * response, so a substituted or attacker-chosen script still fails.
- *
- * The only substitution this permits is between two destinations the *same
- * operator* already controls, which moves that operator's own funds between its
- * own addresses. It cannot redirect value to a third party, and it cannot touch
- * the depositor's output. For the VP commission the value cap
- * (`floor(peginValue × commissionBps / 10_000)`) still bounds depositor
- * exposure independently of where the commission goes. The BIP-86 branch is
- * also precisely what every pre-RFC-006 client pinned, so this is the older
- * rule retained alongside the newer one, not a laxer rule invented for it.
- *
- * ## When this can be removed
- *
- * This validation runs at one point in the lifecycle: depositor payout signing
- * (`PENDING` → `VERIFIED`). It is not re-run on refund or withdrawal. So the
- * BIP-86 branch stops being reachable for a network once every vault
- * registered before that network's #2440 upgrade has left
- * `PendingDepositorSignatures` — signed and activated, or expired past its
- * activation deadline. That is bounded by the vault lifetime, not indefinite.
- *
- * Removal is therefore gated by the **last** network to upgrade, since this
- * code is shared. Concretely: drop the BIP-86 branch only once devnet, testnet
- * and mainnet have all been on #2440 for longer than the activation deadline,
- * and no vault registered before those upgrades is still awaiting signatures.
- * Deleting it earlier strands deposits with BTC already locked; there is no
- * recovery path short of the refund timelock.
- *
- * @internal Helper invoked by {@link assertPayoutOutputLayout}.
- */
-function acceptedPayoutScriptHexes(
-  registeredScriptPubKey: string,
-  bondedPubkey: string,
-): string[] {
-  const registered = stripHexPrefix(registeredScriptPubKey).toLowerCase();
-  const legacyBip86 = stripHexPrefix(
-    deriveBip86ScriptPubKeyHex(bondedPubkey),
-  ).toLowerCase();
-  return registered === legacyBip86 ? [registered] : [registered, legacyBip86];
-}
-
-/** Whether `script` matches any of `acceptedHexes`. */
-function matchesAnyScript(script: Buffer, acceptedHexes: string[]): boolean {
-  return acceptedHexes.some((hex) => script.equals(Buffer.from(hex, "hex")));
-}
-
-/**
  * Validate a payout transaction's output structure for the claimer's role,
  * keyed on `claimerBtcPubkey`. Pins per role: `outs.length`, `outs[0].script`,
  * `outs[last].value` (anchor dust), and — for the VP-claimer —
@@ -635,12 +555,10 @@ function matchesAnyScript(script: Buffer, acceptedHexes: string[]): boolean {
  * still what bounds exposure — and the script pin is added precision, not a
  * replacement for it.
  *
- * What counts as a match differs by output.
- * {@link acceptedPayoutScriptHexes} accepts two candidates — the registered
- * scriptPubKey and the BIP-86 derivation over the bonded key, the latter as a
- * transitional allowance — and backs the VK-claimer's `outs[0]` and the VP
- * commission `outs[1]`. The VP-claimer and depositor-as-claimer `outs[0]` is
- * pinned to the registered payout script alone.
+ * Each pinned script has exactly one accepted value, read from the registry:
+ * `outs[0]` is the depositor's registered payout script for the VP- and
+ * depositor-claimer and the keeper's own registered script for a VK-claimer;
+ * the VP commission `outs[1]` is the provider's registered script.
  *
  * Returns the layout-trusted non-anchor script lengths for the fee band:
  * `out0Len` from the pinned `outs[0]` script, and `out1Len` from the pinned
@@ -682,16 +600,16 @@ function assertPayoutOutputLayout(
   type Role = "vp-claimer" | "depositor-as-claimer" | "vk-claimer";
   let role: Role;
   let expectedOutCount: number;
-  let acceptedOut0ScriptHexes: string[];
+  let expectedOut0ScriptHex: string;
 
   if (claimer === vp) {
     role = "vp-claimer";
     expectedOutCount = VP_CLAIMER_PAYOUT_OUTPUT_COUNT;
-    acceptedOut0ScriptHexes = [stripHexPrefix(registeredPayoutScriptPubKey)];
+    expectedOut0ScriptHex = stripHexPrefix(registeredPayoutScriptPubKey);
   } else if (claimer === dep) {
     role = "depositor-as-claimer";
     expectedOutCount = NON_VP_CLAIMER_PAYOUT_OUTPUT_COUNT;
-    acceptedOut0ScriptHexes = [stripHexPrefix(registeredPayoutScriptPubKey)];
+    expectedOut0ScriptHex = stripHexPrefix(registeredPayoutScriptPubKey);
   } else if (keepers.includes(claimer)) {
     role = "vk-claimer";
     expectedOutCount = NON_VP_CLAIMER_PAYOUT_OUTPUT_COUNT;
@@ -714,7 +632,7 @@ function assertPayoutOutputLayout(
       registered,
       `Vault keeper payout script for claimer ${claimer}`,
     );
-    acceptedOut0ScriptHexes = acceptedPayoutScriptHexes(registered, claimer);
+    expectedOut0ScriptHex = stripHexPrefix(registered);
   } else {
     throw new Error(
       `Unknown claimer pubkey ${claimer}: not VP, depositor, or a registered vault keeper`,
@@ -728,10 +646,12 @@ function assertPayoutOutputLayout(
     );
   }
 
-  if (!matchesAnyScript(payoutTx.outs[0].script, acceptedOut0ScriptHexes)) {
+  if (
+    !payoutTx.outs[0].script.equals(Buffer.from(expectedOut0ScriptHex, "hex"))
+  ) {
     throw new Error(
       `Payout transaction output 0 does not pay the expected scriptPubKey for role ${role}. ` +
-        `Accepted: ${acceptedOut0ScriptHexes.join(" or ")}; ` +
+        `Expected ${expectedOut0ScriptHex}; ` +
         `got ${payoutTx.outs[0].script.toString("hex")}`,
     );
   }
@@ -752,16 +672,17 @@ function assertPayoutOutputLayout(
       vpCommissionScriptPubKey,
       "Vault provider commission payout script",
     );
-    const acceptedCommissionScriptHexes = acceptedPayoutScriptHexes(
+    const expectedCommissionScriptHex = stripHexPrefix(
       vpCommissionScriptPubKey,
-      vp,
     );
     if (
-      !matchesAnyScript(payoutTx.outs[1].script, acceptedCommissionScriptHexes)
+      !payoutTx.outs[1].script.equals(
+        Buffer.from(expectedCommissionScriptHex, "hex"),
+      )
     ) {
       throw new Error(
         `Payout transaction output 1 does not pay the vault provider's commission scriptPubKey. ` +
-          `Accepted: ${acceptedCommissionScriptHexes.join(" or ")}; ` +
+          `Expected ${expectedCommissionScriptHex}; ` +
           `got ${payoutTx.outs[1].script.toString("hex")}`,
       );
     }
@@ -792,9 +713,7 @@ function assertPayoutOutputLayout(
     }
   }
 
-  // The accepted-script set can hold more than one candidate (dual-accept), so
-  // the length the fee band consumes is that of the output actually present —
-  // which the check above has already pinned to one of the accepted values.
+  // `outs[0].script` is pinned above, so its length is layout-trusted.
   const out0Len = payoutTx.outs[0].script.length;
   if (out0Len === 0 || out0Len > MAX_PAYOUT_SCRIPT_LEN) {
     throw new Error(
