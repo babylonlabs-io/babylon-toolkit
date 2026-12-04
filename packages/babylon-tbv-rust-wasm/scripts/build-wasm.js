@@ -13,8 +13,10 @@ import { fileURLToPath } from 'url';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 // Configuration - Update these when vault-wasm updates. Any rev bump swaps
-// the binary that produces the frozen on-chain-binding secrets — re-run the
-// golden-vector gate (src/__tests__ frozen vectors) before shipping.
+// the binary that produces the frozen on-chain-binding secrets — run the
+// golden-vector gate (README, "Updating the vault-wasm Version", step 4)
+// before shipping, then update the binary's sha256 pinned in
+// tests/build-wasm-pin.test.mjs.
 const VAULT_WASM_REPO_URL = 'git@github.com:babylonlabs-io/vault-wasm.git';
 // vault-wasm release v1.0.0: graph v1 is btc-vault v1.0.0 (ef190ac7),
 // post-reset Vault Core 1, the only btc-vault release it bundles. The tag names
