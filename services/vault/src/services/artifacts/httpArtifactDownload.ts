@@ -121,16 +121,26 @@ export interface DownloadedSession {
 export async function fetchRecoveryKitManifest(
   artifactsBaseUrl: string,
   peginTxid: string,
+  depositorEthAddress: string,
   getToken: () => Promise<string | null>,
   signal: AbortSignal | undefined,
   fetchImpl: FetchLike,
 ): Promise<RecoveryKitManifest> {
   const txid = peginTxid.toLowerCase();
   const baseUrl = `${artifactsBaseUrl}/${txid}`;
+  // The proxy needs the depositor to check the on-chain vault before it
+  // stores a backup. It does not send the address to the VP.
+  const query = `?depositor=${encodeURIComponent(depositorEthAddress)}`;
   return parseManifest(
-    await fetchManifest(`${baseUrl}/manifest`, getToken, signal, fetchImpl),
+    await fetchManifest(
+      `${baseUrl}/manifest${query}`,
+      getToken,
+      signal,
+      fetchImpl,
+    ),
     baseUrl,
     txid,
+    query,
   );
 }
 
@@ -219,6 +229,7 @@ function parseManifest(
   raw: unknown,
   baseUrl: string,
   txid: string,
+  query: string,
 ): RecoveryKitManifest {
   const invalid = (detail: string) =>
     new VpResponseValidationError(`Invalid artifact manifest: ${detail}`);
@@ -276,7 +287,7 @@ function parseManifest(
     }
     sessions.set(key, {
       key,
-      url: `${baseUrl}/sessions/${key}`,
+      url: `${baseUrl}/sessions/${key}${query}`,
       byteLength: byte_length,
     });
   }
