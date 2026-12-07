@@ -1,6 +1,8 @@
 /**
  * Resolve the wallet metadata (name + icon) used to render the connected-wallet
- * avatars in the header and the wallet menu.
+ * avatars in the header and the wallet menu. Each entry also carries the chain
+ * connector's bundled icon as `fallbackIcon`, shown if the wallet icon fails to
+ * load.
  *
  * The header/menu connection state and addresses come from the provider hooks
  * (`useBTCWallet` / `useETHWallet`), but the icon historically came only from
