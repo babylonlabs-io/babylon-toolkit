@@ -67,16 +67,47 @@ interface CandleGeom {
   bullish: boolean;
 }
 
+/** One x-axis slot. `candle` is null for an interval with no price data. */
+interface Slot {
+  time: number;
+  candle: Candle | null;
+}
+
+/**
+ * Lays the candles out on the x-axis. Without `intervalMs`, each candle is one
+ * slot. With it, slots step by `intervalMs` back from the newest candle and
+ * number at least `minSlots`, so a gap or a series shorter than the window
+ * stays empty space instead of stretching the candles across it.
+ */
+function toSlots(candles: Candle[], intervalMs: number | undefined, minSlots: number): Slot[] {
+  if (intervalMs === undefined || candles.length === 0) {
+    return candles.map((candle) => ({ time: candle.time, candle }));
+  }
+  const times = candles.map((candle) => candle.time);
+  const newest = Math.max(...times);
+  const slotsBack = (time: number) => Math.round((newest - time) / intervalMs);
+  const count = Math.max(slotsBack(Math.min(...times)) + 1, minSlots);
+  const slots: Slot[] = Array.from({ length: count }, (_, i) => ({
+    time: newest - (count - 1 - i) * intervalMs,
+    candle: null,
+  }));
+  for (const candle of candles) {
+    slots[count - 1 - slotsBack(candle.time)].candle = candle;
+  }
+  return slots;
+}
+
 function layoutCandles(
-  candles: Candle[],
+  slots: Slot[],
   priceToPx: (price: number) => number,
   regionWidth: number,
   plotHeight: number,
-): CandleGeom[] {
-  const slot = candles.length ? regionWidth / candles.length : regionWidth;
+): (CandleGeom | null)[] {
+  const slot = slots.length ? regionWidth / slots.length : regionWidth;
   const bodyWidth = slot * CANDLE_BODY_RATIO;
   const minBodyHeight = Math.max(CANDLE_BODY_MIN_HEIGHT * plotHeight, CANDLE_BODY_MIN_HEIGHT_PX);
-  return candles.map((c, i) => {
+  return slots.map(({ candle: c }, i) => {
+    if (!c) return null;
     const center = (i + 0.5) * slot;
     const bodyTop = priceToPx(Math.max(c.open, c.close));
     return {
@@ -105,6 +136,7 @@ export function Timeline({
   interactions,
   seriesStyle = "candles",
   visibleCandles,
+  candleIntervalMs,
   formatPrice = defaultFormatPrice,
   formatTime = defaultFormatTime,
   formatReadoutTime = formatTime,
@@ -173,18 +205,23 @@ export function Timeline({
     return createAnchoredPriceScale(anchors, layout.plotHeight);
   }, [triggers, priceMax, priceMin, layout.plotHeight, rowPx]);
 
-  // Visible window. `startIndex === null` means "pinned to the most recent
-  // candles" — this survives candles arriving asynchronously and is the
+  const slots = useMemo(
+    () => toSlots(candles, candleIntervalMs, visibleCandles ?? 0),
+    [candles, candleIntervalMs, visibleCandles],
+  );
+
+  // Visible window, in slots. `startIndex === null` means "pinned to the most
+  // recent candles" — this survives candles arriving asynchronously and is the
   // default-view state that zoom-reset returns to.
-  const zoomEnabled = Boolean(interactions?.zoom) && candles.length > MIN_ZOOM_CANDLES;
-  const defaultWindow = Math.min(visibleCandles ?? candles.length, candles.length) || candles.length;
+  const zoomEnabled = Boolean(interactions?.zoom) && slots.length > MIN_ZOOM_CANDLES;
+  const defaultWindow = Math.min(visibleCandles ?? slots.length, slots.length) || slots.length;
   const [windowOverride, setWindowOverride] = useState<number | null>(null);
-  const windowSize = Math.max(1, Math.min(windowOverride ?? defaultWindow, candles.length) || 1);
-  const maxStart = Math.max(0, candles.length - windowSize);
+  const windowSize = Math.max(1, Math.min(windowOverride ?? defaultWindow, slots.length) || 1);
+  const maxStart = Math.max(0, slots.length - windowSize);
   const [startIndex, setStartIndex] = useState<number | null>(null);
   const clampedStart = startIndex === null ? maxStart : Math.min(startIndex, maxStart);
 
-  const panEnabled = Boolean(interactions?.pan) && candles.length > windowSize;
+  const panEnabled = Boolean(interactions?.pan) && slots.length > windowSize;
   const [hoverIndex, setHoverIndex] = useState<number | null>(null);
   const hitRef = useRef<SVGRectElement | null>(null);
   const drag = useRef<{ x: number; start: number } | null>(null);
@@ -193,8 +230,8 @@ export function Timeline({
   const [dragging, setDragging] = useState(false);
 
   const windowed = useMemo(
-    () => candles.slice(clampedStart, clampedStart + windowSize),
-    [candles, clampedStart, windowSize],
+    () => slots.slice(clampedStart, clampedStart + windowSize),
+    [slots, clampedStart, windowSize],
   );
 
   // A pan/zoom re-slices `windowed`, so a held hover index would describe a
@@ -202,20 +239,22 @@ export function Timeline({
   useEffect(() => {
     setHoverIndex(null);
   }, [clampedStart, windowSize]);
-  const candleGeom = useMemo(
+  const slotGeom = useMemo(
     () => layoutCandles(windowed, priceScale, regionWidth, layout.plotHeight),
     [windowed, priceScale, regionWidth, layout.plotHeight],
   );
+  const candleGeom = useMemo(() => slotGeom.filter((g): g is CandleGeom => g !== null), [slotGeom]);
+  const slotWidth = windowed.length ? regionWidth / windowed.length : regionWidth;
 
   const zoomBy = useCallback(
     (factor: number) => {
-      const next = Math.max(MIN_ZOOM_CANDLES, Math.min(Math.round(windowSize * factor), candles.length));
+      const next = Math.max(MIN_ZOOM_CANDLES, Math.min(Math.round(windowSize * factor), slots.length));
       // Anchor the window's right edge so zooming doesn't jump through time.
       const end = clampedStart + windowSize;
       setWindowOverride(next);
-      setStartIndex(end >= candles.length ? null : Math.max(0, end - next));
+      setStartIndex(end >= slots.length ? null : Math.max(0, end - next));
     },
-    [windowSize, candles.length, clampedStart],
+    [windowSize, slots.length, clampedStart],
   );
 
   const resetView = useCallback(() => {
@@ -226,16 +265,16 @@ export function Timeline({
   // Wheel zoom needs a native non-passive listener (React's root wheel
   // listener is passive, so preventDefault would be ignored). State is read
   // through refs so the listener survives pan/zoom ticks, and the page gets
-  // its scroll back once the window bottoms out or covers every candle.
-  const wheelState = useRef({ windowSize, candleCount: candles.length, zoomBy });
-  wheelState.current = { windowSize, candleCount: candles.length, zoomBy };
+  // its scroll back once the window bottoms out or covers every slot.
+  const wheelState = useRef({ windowSize, slotCount: slots.length, zoomBy });
+  wheelState.current = { windowSize, slotCount: slots.length, zoomBy };
   useEffect(() => {
     const el = hitRef.current;
     if (!el || !zoomEnabled) return;
     const onWheel = (e: WheelEvent) => {
-      const { windowSize: size, candleCount, zoomBy: zoom } = wheelState.current;
+      const { windowSize: size, slotCount, zoomBy: zoom } = wheelState.current;
       const zoomOut = e.deltaY > 0;
-      const canAct = zoomOut ? size < candleCount : size > MIN_ZOOM_CANDLES;
+      const canAct = zoomOut ? size < slotCount : size > MIN_ZOOM_CANDLES;
       if (!canAct) return;
       e.preventDefault();
       zoom(zoomOut ? ZOOM_OUT_FACTOR : ZOOM_IN_FACTOR);
@@ -261,9 +300,9 @@ export function Timeline({
 
   const crosshairEnabled = Boolean(interactions?.crosshair) && candles.length > 0;
 
-  // Derive the time axis from the visible candles so it stays coherent while
+  // Derive the time axis from the visible slots so it stays coherent while
   // panning/zooming; fall back to the caller's static labels without candles.
-  // Each tick sits at its candle's CENTER — (idx + 0.5) / n — so the label
+  // Each tick sits at its slot's CENTER — (idx + 0.5) / n — so the label
   // names the candle under it rather than the slot boundary beside it.
   const xAxisTicks = useMemo(() => {
     if (compact || !windowed.length) return undefined;
@@ -342,7 +381,8 @@ export function Timeline({
     setDragging(false);
   };
 
-  const hovered = hoverIndex != null ? (candleGeom[hoverIndex] ?? null) : null;
+  // An empty slot has no candle to read out, so hovering it shows nothing.
+  const hovered = hoverIndex != null ? (slotGeom[hoverIndex] ?? null) : null;
   const interactive = crosshairEnabled || panEnabled || zoomEnabled;
 
   if (collapsed) return <div ref={parentRef} style={{ width: "100%" }} />;
@@ -487,15 +527,15 @@ export function Timeline({
         {candleGeom.length > 0 ? (
           <>
             {showArea ? (
-              // The fill reaches both region edges via synthetic bottom-corner
-              // points, matching the old full-width polygon; the stroked line
+              // The fill reaches the outer edges of the first and last candle
+              // slots via synthetic bottom-corner points; the stroked line
               // below spans only the candle centers.
               <AreaClosed<SeriesPoint>
                 className="bbn-liq-series__area"
                 data={[
-                  { x: 0, y: layout.plotHeight },
+                  { x: candleGeom[0].center - slotWidth / 2, y: layout.plotHeight },
                   ...candleGeom.map((g) => ({ x: g.center, y: priceScale(g.candle.close) })),
-                  { x: regionWidth, y: layout.plotHeight },
+                  { x: candleGeom[candleGeom.length - 1].center + slotWidth / 2, y: layout.plotHeight },
                 ]}
                 x={(p) => p.x}
                 y={(p) => p.y}

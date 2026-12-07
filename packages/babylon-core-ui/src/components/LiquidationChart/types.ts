@@ -156,9 +156,9 @@ export interface SafeZone {
  * per surface. Both default off so the chart stays a static render unless asked.
  */
 export interface TimelineInteractions {
-  /** Vertical crosshair + OHLC readout tracking the nearest candle on hover. */
+  /** Vertical crosshair + OHLC readout for the hovered slot's candle; an empty slot shows none. */
   crosshair?: boolean;
-  /** Drag horizontally to pan back through history (needs candles > visibleCandles). */
+  /** Drag horizontally to pan back through history (needs slots > visibleCandles). */
   pan?: boolean;
   /**
    * Zoom the visible candle window: wheel over the chart, on-chart +/− buttons,
@@ -211,8 +211,19 @@ export interface TimelineProps extends LiquidationChartBase {
    * end dot with `seriesStyle="candles+line"`). Default: `--liq-price-line`.
    */
   priceLineColor?: string;
-  /** With `pan`, how many candles are visible at once. Default: all candles. */
+  /**
+   * How many slots are visible at once. Default: all slots. With
+   * `candleIntervalMs` the window keeps this many slots even when the series
+   * is shorter, so the axis spans a fixed period.
+   */
   visibleCandles?: number;
+  /**
+   * Width of one candle slot in ms (e.g. a day). When set, candles sit on a
+   * time grid: a missing interval is an empty slot, not a squeezed-out gap.
+   * Candle times must step by whole multiples of it. Omit to give each candle
+   * one slot regardless of its time.
+   */
+  candleIntervalMs?: number;
   /** Formats the crosshair readout price. Default: `$` + grouped integer. */
   formatPrice?: (price: number) => string;
   /** Formats the time-axis tick labels. Default: locale date. */

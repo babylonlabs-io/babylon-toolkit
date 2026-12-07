@@ -3,13 +3,23 @@
  *
  * The indexer only buckets by `hour_1 | hour_4 | day_1`, and a year of daily
  * candles across the borrow modal's ~500px plot is under 1.5px per slot — a
- * smear, not a chart. The liquidation preview is locked to a one-year window,
- * so it rolls the daily series up to calendar weeks (~52 bars) client-side.
+ * smear, not a chart. The borrow preview and the Overview card are locked to a
+ * one-year window, so they roll the daily series up to calendar weeks (~52
+ * bars) client-side.
  */
 
 import type { Candle } from "@babylonlabs-io/core-ui";
 
 const MS_PER_DAY = 86_400_000;
+
+/** Width of one weekly bar, the slot width of the Timeline's time grid. */
+export const WEEKLY_CANDLE_INTERVAL_MS = 7 * MS_PER_DAY;
+
+/**
+ * Weekly slots in the one-year window. 365 days touch at most 53 calendar
+ * weeks, so the axis spans the whole year even when it starts mid-week.
+ */
+export const TIMELINE_VISIBLE_WEEKS = 53;
 
 /**
  * UTC midnight on the Monday of `timeMs`'s week. Bucketing by calendar week

@@ -27,7 +27,11 @@ import {
 } from "@/applications/aave/hooks/useBtcPriceCandles";
 import { usePositionNotifications } from "@/applications/aave/hooks/usePositionNotifications";
 import { calculate } from "@/applications/aave/positionNotifications";
-import { toWeeklyCandles } from "@/applications/aave/services/weeklyCandles";
+import {
+  TIMELINE_VISIBLE_WEEKS,
+  toWeeklyCandles,
+  WEEKLY_CANDLE_INTERVAL_MS,
+} from "@/applications/aave/services/weeklyCandles";
 import {
   buildLiquidationChartData,
   buildTimelinePriceAxis,
@@ -120,7 +124,8 @@ export function LiquidationPreview({
 
   // A year of daily candles is under 1.5px per slot in this modal; the design
   // charts ~52 weekly bars over the same window. The fetch carries extra pan
-  // history for /liquidations; this chart is locked to the latest year.
+  // history for /liquidations; this chart is locked to the latest year, and
+  // the Timeline keeps the year's axis when the indexer holds less history.
   const weeklyCandles = useMemo(
     () => toWeeklyCandles((candles ?? []).slice(-TIMELINE_VISIBLE_CANDLES)),
     [candles],
@@ -241,6 +246,8 @@ export function LiquidationPreview({
             <Timeline
               bands={bands}
               candles={weeklyCandles}
+              candleIntervalMs={WEEKLY_CANDLE_INTERVAL_MS}
+              visibleCandles={TIMELINE_VISIBLE_WEEKS}
               currentPrice={params.btcPrice}
               currentPriceLabel={formatCompactPrice(params.btcPrice)}
               priceAxis={priceAxis}

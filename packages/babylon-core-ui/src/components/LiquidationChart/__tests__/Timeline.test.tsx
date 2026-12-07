@@ -69,6 +69,31 @@ describe("Timeline", () => {
     expect(screen.getAllByTestId("liq-candle")).toHaveLength(12);
   });
 
+  it("keeps a short series at the right edge of a fixed time window", () => {
+    const plotWidth = 1016 - 68; // chart width minus the fluid axis gutter
+    renderTimeline({
+      bandPlacement: "plot",
+      safeZone: undefined,
+      candles: makeCandles(10),
+      candleIntervalMs: 86_400_000,
+      visibleCandles: 365,
+    });
+
+    // Ten daily candles fill the last ten of 365 slots; the rest stay empty,
+    // so the oldest candle's body sits inside slot 355.
+    const slotWidth = plotWidth / 365;
+    const bodies = screen.getAllByTestId("liq-candle").map((candle) => candle.querySelector(".bbn-liq-candle__body"));
+    const firstLeft = Number.parseFloat(bodies[0]?.getAttribute("x") ?? "NaN");
+    expect(bodies).toHaveLength(10);
+    expect(firstLeft).toBeGreaterThan(355 * slotWidth);
+    expect(firstLeft).toBeLessThan(356 * slotWidth);
+  });
+
+  it("renders every candle when given newest first", () => {
+    renderTimeline({ candles: makeCandles(5).reverse(), candleIntervalMs: 86_400_000 });
+    expect(screen.getAllByTestId("liq-candle")).toHaveLength(5);
+  });
+
   it("renders a single candle with a single time tick", () => {
     // Explicit formatter: the default renders in the machine's local
     // timezone, which would flip the date around UTC midnight.

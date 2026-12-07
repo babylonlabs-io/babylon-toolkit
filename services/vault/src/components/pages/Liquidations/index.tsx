@@ -4,6 +4,7 @@ import { useOutletContext } from "react-router";
 
 import { BPS_SCALE } from "@/applications/aave/constants";
 import {
+  CANDLE_INTERVAL_MS,
   TIMELINE_VISIBLE_CANDLES,
   useBtcPriceCandles,
 } from "@/applications/aave/hooks/useBtcPriceCandles";
@@ -439,6 +440,7 @@ export default function Liquidations() {
               currentPriceLabel={formatPriceUsd(chart.projectedPrice)}
               priceAxis={chart.timelinePriceAxis}
               safeZone={chart.safeZone}
+              candleIntervalMs={CANDLE_INTERVAL_MS}
               visibleCandles={TIMELINE_VISIBLE_CANDLES}
               interactions={{ crosshair: true, pan: true, zoom: true }}
               formatPrice={formatPriceUsd}

@@ -2,16 +2,24 @@ import { Heading, Loader, Timeline } from "@babylonlabs-io/core-ui";
 import { useMemo } from "react";
 import { useNavigate } from "react-router";
 
-import { useBtcPriceCandles } from "@/applications/aave/hooks/useBtcPriceCandles";
+import {
+  TIMELINE_VISIBLE_CANDLES,
+  useBtcPriceCandles,
+} from "@/applications/aave/hooks/useBtcPriceCandles";
 import type {
   CalculatorParams,
   CalculatorResult,
 } from "@/applications/aave/positionNotifications/types";
 import {
+  TIMELINE_VISIBLE_WEEKS,
+  toWeeklyCandles,
+  WEEKLY_CANDLE_INTERVAL_MS,
+} from "@/applications/aave/services/weeklyCandles";
+import {
   buildLiquidationChartData,
   buildTimelinePriceAxis,
   buildTimelineSafeZone,
-  formatCandleDate,
+  formatCandleMonthName,
 } from "@/components/pages/Liquidations/liquidationChartData";
 import {
   NEUTRAL_BUTTON_CLASS,
@@ -21,13 +29,6 @@ import { CHART_LOADING_BOX_CLASS } from "@/components/shared/layoutClasses";
 import { COPY } from "@/copy";
 import { ROUTES } from "@/routes";
 import { formatPriceUsd } from "@/utils/formatting";
-
-/**
- * Candles the Overview preview shows. The card never pans or zooms, so this is
- * everything it will ever draw: a year of candles in the card's width renders
- * as sub-pixel hairlines. Explore opens the full page with its own window.
- */
-const PREVIEW_VISIBLE_CANDLES = 60;
 
 /** The cascade the chart renders. Absent = nothing to chart yet.
  *
@@ -102,6 +103,15 @@ function LiquidationChartPanel({
 }) {
   const { candles, isLoading: isLoadingCandles } = useBtcPriceCandles();
 
+  // The card never pans or zooms, so this is everything it draws: the latest
+  // year, rolled up to weekly bars because a year of daily candles in the
+  // card's width renders as sub-pixel hairlines. The Timeline keeps the year's
+  // axis when the indexer holds less history. Explore opens the full page.
+  const weeklyCandles = useMemo(
+    () => toWeeklyCandles((candles ?? []).slice(-TIMELINE_VISIBLE_CANDLES)),
+    [candles],
+  );
+
   const chart = useMemo(() => {
     const { bands } = buildLiquidationChartData(cascade.result, {
       btcPrice: cascade.params.btcPrice,
@@ -110,7 +120,7 @@ function LiquidationChartPanel({
     });
     // The axis top has to clear the candles as well as the price rule —
     // anything above the first tick is clipped out of the plot.
-    const topPrice = (candles ?? []).reduce(
+    const topPrice = weeklyCandles.reduce(
       (max, candle) => Math.max(max, candle.high),
       cascade.params.btcPrice,
     );
@@ -119,7 +129,7 @@ function LiquidationChartPanel({
       priceAxis: buildTimelinePriceAxis(cascade.result, topPrice),
       safeZone: buildTimelineSafeZone(cascade.result, cascade.params.btcPrice),
     };
-  }, [cascade, candles]);
+  }, [cascade, weeklyCandles]);
 
   return (
     <>
@@ -148,14 +158,15 @@ function LiquidationChartPanel({
       ) : (
         <Timeline
           bands={chart.bands}
-          candles={candles ?? []}
+          candles={weeklyCandles}
+          candleIntervalMs={WEEKLY_CANDLE_INTERVAL_MS}
           currentPrice={cascade.params.btcPrice}
           currentPriceLabel={formatPriceUsd(cascade.params.btcPrice)}
           priceAxis={chart.priceAxis}
           safeZone={chart.safeZone}
-          visibleCandles={PREVIEW_VISIBLE_CANDLES}
+          visibleCandles={TIMELINE_VISIBLE_WEEKS}
           formatPrice={formatPriceUsd}
-          formatTime={formatCandleDate}
+          formatTime={formatCandleMonthName}
           liquidatedLabel={COPY.liquidations.liquidatedBandLabel}
         />
       )}
