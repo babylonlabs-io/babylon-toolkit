@@ -34,11 +34,13 @@ function StatSection({ card }: { card: PositionStatCard }) {
     // on the section and the column so a long value wraps inside its column.
     <div
       id={card.id}
-      className="flex min-w-0 flex-1 items-center justify-between gap-4 max-md:flex-col max-md:items-stretch xl:max-[1439px]:gap-2"
+      className="flex min-w-0 flex-1 items-start justify-between gap-4 max-md:flex-col max-md:items-stretch xl:max-[1439px]:gap-2"
     >
       <div className="flex min-w-0 items-center gap-3">
         {card.leading}
-        <div className="flex min-w-0 flex-col gap-3">
+        {/* Figma 10163:41061: 4px from label to value, and the caption sits
+            straight under the value in a 16px line. */}
+        <div className="flex min-w-0 flex-col gap-1">
           <div className="flex items-center gap-1 text-sm leading-[1.43] tracking-[0.17px] text-accent-secondary">
             {card.tooltip ? (
               <Hint
@@ -53,15 +55,17 @@ function StatSection({ card }: { card: PositionStatCard }) {
             )}
           </div>
 
-          <span className="flex items-center gap-2 text-xl leading-[1.6] tracking-[0.15px] text-accent-primary [overflow-wrap:anywhere]">
-            {card.valueNode ?? card.value}
-          </span>
-
-          {card.caption ? (
-            <span className="text-sm leading-[1.43] tracking-[0.17px] text-accent-secondary [overflow-wrap:anywhere]">
-              {card.caption}
+          <div className="flex min-w-0 flex-col">
+            <span className="flex items-center gap-2 text-xl leading-[1.6] tracking-[0.15px] text-accent-primary [overflow-wrap:anywhere]">
+              {card.valueNode ?? card.value}
             </span>
-          ) : null}
+
+            {card.caption ? (
+              <span className="text-sm leading-4 tracking-[0.17px] text-accent-secondary [overflow-wrap:anywhere]">
+                {card.caption}
+              </span>
+            ) : null}
+          </div>
         </div>
       </div>
 
@@ -71,7 +75,7 @@ function StatSection({ card }: { card: PositionStatCard }) {
           onClick={() => card.onAction?.()}
           disabled={card.actionDisabled}
           data-testid={card.actionTestId}
-          className="flex h-10 w-[120px] shrink-0 items-center justify-center rounded-lg bg-secondary-strokeLight text-sm leading-[1.43] tracking-[0.17px] text-accent-primary transition-[filter] enabled:hover:brightness-90 disabled:cursor-not-allowed disabled:text-risk-muted max-md:w-full xl:max-[1439px]:w-[100px]"
+          className="flex h-10 w-[120px] shrink-0 items-center justify-center rounded-lg bg-secondary-strokeLight text-sm leading-[1.43] tracking-[0.17px] text-accent-primary transition-[filter] enabled:hover:brightness-90 disabled:cursor-not-allowed disabled:text-risk-muted max-md:w-full md:my-4 xl:max-[1439px]:w-[100px]"
         >
           {card.actionLabel}
         </button>
@@ -87,7 +91,7 @@ export function PositionStatCards({ cards }: { cards: PositionStatCard[] }) {
         {cards.map((card, index) => (
           <Fragment key={card.label}>
             {index > 0 && (
-              <div className="h-px w-full self-center bg-secondary-strokeLight xl:h-16 xl:w-px" />
+              <div className="h-px w-full self-center bg-secondary-strokeLight xl:h-16 xl:w-px xl:self-start" />
             )}
             <StatSection card={card} />
           </Fragment>
@@ -111,7 +115,7 @@ const PLACEHOLDER_ICON_STROKE_WIDTH = 1.5;
 function BorrowedAssetPlaceholder() {
   return (
     <div
-      className={`${BORROWED_ASSET_AVATAR_CLASS} flex items-center justify-center border border-dashed border-secondary-strokeDark bg-secondary-strokeLight text-accent-secondary`}
+      className={`${BORROWED_ASSET_AVATAR_CLASS} flex items-center justify-center border border-dashed border-secondary-strokeDark text-accent-secondary`}
       aria-hidden="true"
     >
       <svg
