@@ -22,6 +22,8 @@ interface WalletDisplayMeta {
   name: string;
   icon: string;
   iconBackground?: string;
+  /** The chain's bundled icon, shown when `icon` fails to load. */
+  fallbackIcon?: string;
 }
 
 /** Minimal shape we read off an `IWallet` — keeps this helper test-friendly. */
@@ -34,6 +36,7 @@ interface WalletLike {
 
 /** Minimal shape we read off a chain `WalletConnector`. */
 interface ConnectorLike {
+  icon: string;
   connectedWallet: WalletLike | null;
   wallets: WalletLike[];
 }
@@ -52,6 +55,7 @@ function resolveChainWallet(
         name: wallet.name,
         icon: wallet.icon,
         iconBackground: wallet.iconBackground,
+        fallbackIcon: connector?.icon,
       }
     : undefined;
 }

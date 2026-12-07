@@ -156,7 +156,7 @@ export const Connect: React.FC<ConnectProps> = ({
                   <WalletIcon
                     alt={displayWallets["BTC"].name}
                     url={displayWallets["BTC"].icon}
-                    fallbackUrl={btcConnector?.icon}
+                    fallbackUrl={displayWallets["BTC"].fallbackIcon}
                     background={displayWallets["BTC"].iconBackground}
                   />
                 )}
@@ -164,7 +164,7 @@ export const Connect: React.FC<ConnectProps> = ({
                   <WalletIcon
                     alt={displayWallets["ETH"].name}
                     url={displayWallets["ETH"].icon}
-                    fallbackUrl={ethConnector?.icon}
+                    fallbackUrl={displayWallets["ETH"].fallbackIcon}
                     background={displayWallets["ETH"].iconBackground}
                   />
                 )}

@@ -10,7 +10,7 @@ const connector = (
     icon: string;
     installed: boolean;
   } | null = null,
-) => ({ connectedWallet, wallets });
+) => ({ icon: "chain-icon", connectedWallet, wallets });
 
 const APPKIT = { name: "AppKit", icon: "appkit-icon", installed: true };
 const UNISAT = { name: "UniSat", icon: "unisat-icon", installed: true };
@@ -27,8 +27,16 @@ describe("resolveDisplayWallets", () => {
       ethConnector: connector([APPKIT]),
     });
 
-    expect(result["ETH"]).toEqual({ name: "AppKit", icon: "appkit-icon" });
-    expect(result["BTC"]).toEqual({ name: "UniSat", icon: "unisat-icon" });
+    expect(result["ETH"]).toEqual({
+      name: "AppKit",
+      icon: "appkit-icon",
+      fallbackIcon: "chain-icon",
+    });
+    expect(result["BTC"]).toEqual({
+      name: "UniSat",
+      icon: "unisat-icon",
+      fallbackIcon: "chain-icon",
+    });
   });
 
   it("prefers selectedWallets metadata over the connector fallback", () => {
@@ -40,7 +48,11 @@ describe("resolveDisplayWallets", () => {
       ethConnector: connector([APPKIT]),
     });
 
-    expect(result["ETH"]).toEqual({ name: "MetaMask", icon: "metamask-icon" });
+    expect(result["ETH"]).toEqual({
+      name: "MetaMask",
+      icon: "metamask-icon",
+      fallbackIcon: "chain-icon",
+    });
   });
 
   it("uses connectedWallet before scanning installed wallets", () => {
@@ -60,6 +72,7 @@ describe("resolveDisplayWallets", () => {
     expect(result["ETH"]).toEqual({
       name: "Connected",
       icon: "connected-icon",
+      fallbackIcon: "chain-icon",
     });
   });
 

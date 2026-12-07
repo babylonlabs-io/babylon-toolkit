@@ -50,6 +50,8 @@ export interface WalletMenuCardProps {
   walletIcon?: string;
   /** Brand fill for single-colour wallet marks. See `IWallet.iconBackground`. */
   walletIconBackground?: string;
+  /** Same-origin icon shown if `walletIcon` fails to load. */
+  walletFallbackIcon?: string;
   address: string;
   isCopied: boolean;
   onCopy: () => void;
@@ -73,6 +75,7 @@ export const WalletMenuCard: React.FC<WalletMenuCardProps> = ({
   walletName,
   walletIcon,
   walletIconBackground,
+  walletFallbackIcon,
   address,
   isCopied,
   onCopy,
@@ -196,6 +199,7 @@ export const WalletMenuCard: React.FC<WalletMenuCardProps> = ({
           <WalletIcon
             alt={walletName || walletType}
             url={walletIcon || ''}
+            fallbackUrl={walletFallbackIcon}
             background={walletIconBackground}
             className={twJoin(styles.icon, "flex-shrink-0")}
           />
