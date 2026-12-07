@@ -3,8 +3,8 @@ import { expect, it } from "vitest";
 
 import { ConnectedWallet } from "../index";
 
-it("fills the connected-address row with the neutral-200 surface", () => {
+it("fills the connected-address row with the neutral-100 surface", () => {
   const { container } = render(<ConnectedWallet logo="" address="bc1qexampleaddress" />);
 
-  expect(container.firstElementChild?.classList.contains("bg-neutral-200")).toBe(true);
+  expect(container.firstElementChild?.classList.contains("bg-neutral-100")).toBe(true);
 });
