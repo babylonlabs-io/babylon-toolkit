@@ -114,7 +114,7 @@ export function VaultProviderSelectorV3({
 
   return (
     <Accordion expanded={expanded}>
-      <Card variant="filled" className="!rounded-lg !p-0">
+      <Card variant="filled" className="!rounded-lg !border-0 !p-0">
         <button
           type="button"
           className="flex w-full items-center justify-between px-6 py-4"

@@ -89,7 +89,7 @@ export function UtxoSplitSelectorV3({
       </span>
 
       <Accordion expanded={expanded}>
-        <Card variant="filled" className="!rounded-lg !p-0">
+        <Card variant="filled" className="!rounded-lg !border-0 !p-0">
           {/* Read by the visual capture
             (services/vault/e2e/visual/depositFlow.visual.spec.ts) to expand this
             panel. Its label is the current choice, so matching on the text meant
