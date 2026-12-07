@@ -201,7 +201,9 @@ export default function RootLayout() {
 
   return (
     <div
-      className="relative flex min-h-svh w-full flex-col bg-background-contrast"
+      // Figma 13184:112405: the entry page sits on a white canvas so its grey
+      // feature rows read as cards; every other page keeps the grey canvas.
+      className={`relative flex min-h-svh w-full flex-col ${isEntryLayout ? "bg-surface" : "bg-background-contrast"}`}
       style={
         { "--tbv-top-banner-height": `${topBannerHeight}px` } as CSSProperties
       }

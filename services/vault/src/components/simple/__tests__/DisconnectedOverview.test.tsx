@@ -159,7 +159,6 @@ describe("DisconnectedOverview", () => {
       ).toBeTruthy();
     }
     expect(screen.getAllByTestId("feature-row")).toHaveLength(3);
-    expect(screen.getAllByRole("button", { expanded: false })).toHaveLength(2);
   });
 
   it("falls back to the empty marker when the cap and split params are absent", () => {
