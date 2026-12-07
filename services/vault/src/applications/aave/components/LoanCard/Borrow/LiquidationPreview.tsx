@@ -97,7 +97,9 @@ function LegendItem({
 export function LiquidationPreview({
   additionalDebtUsd,
 }: LiquidationPreviewProps) {
-  const [expanded, setExpanded] = useState(true);
+  // Collapsed by default: the preview is extra detail, not part of the
+  // borrow decision (Figma 10088:50958).
+  const [expanded, setExpanded] = useState(false);
   const { address } = useETHWallet();
   const { isConnected } = useConnection();
   const live = usePositionNotifications(isConnected ? address : undefined);

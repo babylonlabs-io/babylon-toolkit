@@ -147,20 +147,17 @@ describe("BorrowMetricsCard borrow APR row", () => {
 });
 
 describe("BorrowMetricsCard health factor row", () => {
-  it("renders each value before its heart, greying the previous heart and colouring the current one by status", () => {
+  it("greys the previous value and shows one heart, coloured by status, after the current value", () => {
     render(<BorrowMetricsCard {...baseProps} healthFactorOriginal="1.10" />);
 
     const previous = screen.getByText("1.10");
-    expect(previous.firstChild?.textContent).toBe("1.10");
-    expect(previous.lastElementChild).toHaveAttribute(
-      "data-color",
-      HEALTH_FACTOR_COLORS.GRAY,
-    );
     expect(previous).toHaveClass("text-accent-secondary");
+    expect(previous.querySelector("[data-color]")).toBeNull();
 
     const current = screen.getByText("2.10");
-    expect(current.firstChild?.textContent).toBe("2.10");
-    expect(current.lastElementChild).toHaveAttribute(
+    const hearts = current.parentElement?.querySelectorAll("[data-color]");
+    expect(hearts).toHaveLength(1);
+    expect(current.nextElementSibling).toHaveAttribute(
       "data-color",
       HEALTH_FACTOR_COLORS.GREEN,
     );

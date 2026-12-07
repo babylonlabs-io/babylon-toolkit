@@ -3,7 +3,6 @@ import { Hint, SubSection, Toggle } from "@babylonlabs-io/core-ui";
 import {
   getHealthFactorColor,
   getHealthFactorStatusFromValue,
-  HEALTH_FACTOR_COLORS,
 } from "@/applications/aave/utils";
 import { HeartIcon } from "@/components/shared";
 import { COPY } from "@/copy";
@@ -141,19 +140,19 @@ export function BorrowMetricsCard({
         </div>
         <span className="flex items-center gap-2 text-accent-primary">
           {healthFactorOriginal ? (
-            <>
-              <span className="flex items-center gap-1 text-accent-secondary">
+            // Figma 10088:50958: the outgoing value reads as secondary text
+            // and only the projected value carries the status colour and the
+            // one heart.
+            <span className="flex items-center gap-1">
+              <span className="text-accent-secondary">
                 {healthFactorOriginal}
-                <HeartIcon color={HEALTH_FACTOR_COLORS.GRAY} />
               </span>
               <span className="text-accent-secondary">
                 {COPY.common.valueTransitionArrow}
               </span>
-              <span className="flex items-center gap-1">
-                {healthFactor}
-                <HeartIcon color={color} />
-              </span>
-            </>
+              <span style={{ color }}>{healthFactor}</span>
+              <HeartIcon color={color} className="size-[18px]" />
+            </span>
           ) : (
             <span className="flex items-center gap-1">
               {healthFactor}
