@@ -271,11 +271,12 @@ function RewardsPageContent() {
         babyRewards: babyRewardsToClaim,
       });
       setCombinedFeeUbbn(fee);
-    } catch {
+    } catch (error) {
       // The claim can still proceed and repeats this estimate when it signs, so
       // a real failure is reported there.
       logger.warn("Failed to estimate combined claim gas", {
         category: CLAIM_REWARDS_FLOW,
+        error: toClaimError(error).message,
       });
       setCombinedFeeUbbn(0);
     }
