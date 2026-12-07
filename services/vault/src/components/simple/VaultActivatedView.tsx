@@ -21,7 +21,7 @@ export function VaultActivatedView({
 }: VaultActivatedViewProps) {
   return (
     <div
-      className={`w-full ${DEPOSIT_VIEW_MAX_WIDTH_CLASS} overflow-hidden rounded-2xl border border-secondary-strokeLight bg-primary-contrast px-6 pb-6 pt-10`}
+      className={`w-full ${DEPOSIT_VIEW_MAX_WIDTH_CLASS} overflow-hidden rounded-2xl border border-secondary-strokeLight bg-background-contrast px-6 pb-6 pt-10`}
     >
       <div className="flex flex-col items-center gap-10 pb-10 text-center">
         <svg
