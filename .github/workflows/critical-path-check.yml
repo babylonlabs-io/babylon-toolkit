@@ -38,6 +38,8 @@ jobs:
             "packages/babylon-tbv-rust-wasm/src/index-node.ts"
             "packages/babylon-tbv-rust-wasm/src/challengeAssertOutputConnector.ts"
             "packages/babylon-tbv-rust-wasm/scripts/build-wasm.js"
+            "packages/babylon-tbv-rust-wasm/dist/generated/vault_wasm_bg.wasm"
+            "packages/babylon-tbv-rust-wasm/tests/build-wasm-pin.test.mjs"
             "packages/babylon-ts-sdk/src/tbv/core/primitives/psbt/assertWasmPeginSizing.ts"
             "packages/babylon-ts-sdk/src/tbv/core/primitives/psbt/constants.ts"
             "packages/babylon-ts-sdk/src/tbv/core/primitives/psbt/pegin.ts"
@@ -117,7 +119,7 @@ jobs:
               '',
               '**Required before merge:**',
               '- Two code-owner approvals',
-              '- Author can walk every changed line without an AI assistant open (generated golden vectors: reviewer-repeated re-derivation instead — see the per-path rule)',
+              '- Author can walk every changed line without an AI assistant open (generated golden vectors: reviewer-repeated re-derivation instead; the committed WASM binary: the checks its CLAUDE.md entry names — see the per-path rule)',
               '- Per-path rule in CLAUDE.md is satisfied',
             ].join('\n');
 

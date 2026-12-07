@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import {
   chmodSync,
   copyFileSync,
@@ -20,6 +21,40 @@ const packageRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const buildScript = join(packageRoot, 'scripts', 'build-wasm.js');
 const REMOTE_URL = 'git@github.com:babylonlabs-io/vault-wasm.git';
 const CHILD_TIMEOUT_MS = 60_000;
+// sha256 of the committed dist/generated/vault_wasm_bg.wasm, the binary npm
+// consumers of this package receive. It was hashed from that file, not from a
+// rebuild: the binary embeds the builder's cargo paths, so rebuilding the same
+// vault-wasm pin on another machine gives another hash (README, "Reproducible
+// Builds"). Any new binary, from a rev bump or a rebuild, must pass the
+// golden-vector gate before this is set to its sha256.
+const PINNED_WASM_SHA256 =
+  '7dc60878541925116e0f43db6fc9098a41d796874ed5341f63bc46228387e1df';
+
+test('the committed vault_wasm_bg.wasm matches the pinned sha256', () => {
+  const committed = createHash('sha256')
+    .update(
+      readFileSync(join(packageRoot, 'dist', 'generated', 'vault_wasm_bg.wasm')),
+    )
+    .digest('hex');
+  assert.equal(committed, PINNED_WASM_SHA256);
+});
+
+test('git does not ignore the committed vault_wasm_bg.wasm', () => {
+  // nx leaves ignored files out of its file map, so an ignored binary affects
+  // no project: a change to it alone would run no test and release nothing.
+  // Exit status 1 means "not ignored"; 0 means ignored, 128 a git error.
+  const result = spawnSync(
+    'git',
+    [
+      'check-ignore',
+      '--no-index',
+      '--quiet',
+      join('dist', 'generated', 'vault_wasm_bg.wasm'),
+    ],
+    { cwd: packageRoot },
+  );
+  assert.equal(result.status, 1);
+});
 
 test('build-wasm refuses a release tag that resolves to another commit', () => {
   // Read the tag from the script so a version bump does not break this test.

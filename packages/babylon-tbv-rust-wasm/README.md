@@ -306,17 +306,32 @@ constructors. To bump the pin:
    ```
 
 4. **Run the frozen golden-vector gate** — a pin bump swaps the binary that
-   produces the on-chain-binding secrets. The JS golden vectors
-   (`babylon-ts-sdk` `vault-secrets/__tests__/expand.test.ts`) and the v1
-   tx-parity test (`primitives/psbt/__tests__/pegin.test.ts`) must stay
+   produces the on-chain-binding secrets. Run ts-sdk's tests against the new
+   binary (`pnpm --filter @babylonlabs-io/ts-sdk run test`). Its golden
+   vectors, among them `vault-secrets/__tests__/expand.test.ts`,
+   `context.golden.test.ts` and `deriveContextHash.vectors.test.ts`,
+   `services/delegated-claim/__tests__/wotsKeypair.golden.test.ts`,
+   `wasm/__tests__/challengeAssertOutputConnector.test.ts` and the v1
+   tx-parity vectors in `primitives/psbt/__tests__/pegin.test.ts`, must stay
    byte-identical; any drift is a hard fork and must not ship.
 
-5. **Commit the updated WASM files** to git (force-add — the root
-   `.gitignore` excludes `dist`):
+5. **Update the pinned hash** — once the gate passes, set
+   `PINNED_WASM_SHA256` in `tests/build-wasm-pin.test.mjs` to the new
+   binary's sha256, and check that the package's tests pass:
+
    ```bash
-   git add scripts/build-wasm.js
-   git add -f dist/generated/
-   git commit -m "chore: update vault-wasm to <commit-sha>"
+   shasum -a 256 dist/generated/vault_wasm_bg.wasm
+   pnpm nx run @babylonlabs-io/babylon-tbv-rust-wasm:test
+   ```
+
+6. **Commit the updated WASM files, and title the PR `fix(wasm): …` or
+   `feat(wasm): …`.** `main` is squash-merged, so the PR title becomes the
+   commit nx releases from. A `chore` title, for example, releases nothing,
+   and npm consumers keep the previous binary. Type the branch commit the
+   same way:
+   ```bash
+   git add scripts/build-wasm.js tests/build-wasm-pin.test.mjs dist/generated/
+   git commit -m "fix(wasm): update vault-wasm to <release-tag>"
    ```
 
 ### Reproducible Builds
@@ -342,7 +357,7 @@ This causes ~64-100 byte size differences due to different path lengths. This is
 - ✅ Same build flags and optimization levels
 - ⏰ When `trim-paths` stabilizes: Add to Cargo.toml profile
 
-**Bottom line:** Small size differences are cosmetic only. Functionality is identical.
+**Bottom line:** Small size differences are cosmetic only. Functionality is identical. The committed binary is still pinned byte for byte by `PINNED_WASM_SHA256` in `tests/build-wasm-pin.test.mjs`, so committing a rebuild, even of an unchanged pin, is a binary change: run the golden-vector gate, update the hash and title the PR `fix(wasm)` (steps 4–6 above). Do not commit a rebuild you do not need.
 
 ## API Reference
 
