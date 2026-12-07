@@ -156,7 +156,7 @@ export interface SafeZone {
  * per surface. Both default off so the chart stays a static render unless asked.
  */
 export interface TimelineInteractions {
-  /** Vertical crosshair + OHLC readout tracking the nearest candle on hover. */
+  /** Vertical crosshair + OHLC readout for the hovered slot's candle; an empty slot shows none. */
   crosshair?: boolean;
   /** Drag horizontally to pan back through history (needs slots > visibleCandles). */
   pan?: boolean;
