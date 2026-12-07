@@ -272,10 +272,12 @@ vi.mock("../useVaultProviders", () => ({
       {
         id: "0x1234567890abcdef1234567890abcdef12345678",
         btcPubKey: "pubkey1",
+        metadataStatus: "ok",
       },
       {
         id: "0xabcdef1234567890abcdef1234567890abcdef12",
         btcPubKey: "pubkey2",
+        metadataStatus: "ok",
       },
     ],
     unhealthyVpIds: new Set<string>(),
@@ -1331,10 +1333,12 @@ describe("useDepositPageForm", () => {
           {
             id: "0x1234567890abcdef1234567890abcdef12345678",
             btcPubKey: "pubkey1",
+            metadataStatus: "ok",
           },
           {
             id: "0xabcdef1234567890abcdef1234567890abcdef12",
             btcPubKey: "pubkey2",
+            metadataStatus: "ok",
           },
         ],
         unhealthyVpIds: new Set<string>(),
@@ -1354,6 +1358,7 @@ describe("useDepositPageForm", () => {
           {
             id: "0x1234567890abcdef1234567890abcdef12345678",
             btcPubKey: "pubkey1",
+            metadataStatus: "ok",
           },
         ],
         unhealthyVpIds: new Set<string>(),
@@ -1555,8 +1560,8 @@ describe("useDepositPageForm", () => {
       vi.mocked(useVpHealthSnapshots).mockReturnValue([]);
       vi.mocked(useVaultProviders).mockReturnValue({
         allVaultProviders: [
-          { id: LISTED_FIRST, btcPubKey: "pubkey1" },
-          { id: LISTED_SECOND, btcPubKey: "pubkey2" },
+          { id: LISTED_FIRST, btcPubKey: "pubkey1", metadataStatus: "ok" },
+          { id: LISTED_SECOND, btcPubKey: "pubkey2", metadataStatus: "ok" },
         ],
         unhealthyVpIds: new Set<string>(),
         vaultKeepers: [{ btcPubKey: "0xVaultKeeperKey1" }],
@@ -1582,7 +1587,9 @@ describe("useDepositPageForm", () => {
     it("selects the provider by the id the list holds when the link's letter case differs", () => {
       const checksummedId = "0xABCDEF1234567890abcdef1234567890ABCDEF12";
       vi.mocked(useVaultProviders).mockReturnValue({
-        allVaultProviders: [{ id: checksummedId, btcPubKey: "pubkey2" }],
+        allVaultProviders: [
+          { id: checksummedId, btcPubKey: "pubkey2", metadataStatus: "ok" },
+        ],
         unhealthyVpIds: new Set<string>(),
         vaultKeepers: [{ btcPubKey: "0xVaultKeeperKey1" }],
         loading: false,
@@ -1658,8 +1665,8 @@ describe("useDepositPageForm", () => {
     it("neither preselects nor pins a linked provider that is unhealthy", () => {
       vi.mocked(useVaultProviders).mockReturnValue({
         allVaultProviders: [
-          { id: LISTED_FIRST, btcPubKey: "pubkey1" },
-          { id: LISTED_SECOND, btcPubKey: "pubkey2" },
+          { id: LISTED_FIRST, btcPubKey: "pubkey1", metadataStatus: "ok" },
+          { id: LISTED_SECOND, btcPubKey: "pubkey2", metadataStatus: "ok" },
         ],
         unhealthyVpIds: new Set<string>([LISTED_SECOND]),
         vaultKeepers: [{ btcPubKey: "0xVaultKeeperKey1" }],

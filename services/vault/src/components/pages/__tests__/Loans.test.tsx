@@ -250,7 +250,7 @@ describe("Loans page — loading gate", () => {
     expect(
       screen.getByTestId("loans-empty-state-description"),
     ).toHaveTextContent(
-      "Once you choose an asset, your position is tied to it. When you reach this limit, fully repay an existing loan before you borrow a different asset.",
+      "Once you choose an asset, your position is tied to it. To borrow a different asset, fully repay this one first.",
     );
   });
 
@@ -260,7 +260,7 @@ describe("Loans page — loading gate", () => {
     expect(
       screen.getByTestId("loans-empty-state-description"),
     ).toHaveTextContent(
-      "Once you choose an asset, this position can borrow 2 assets. When you reach this limit, fully repay an existing loan before you borrow a different asset.",
+      "Once you choose an asset, this position can borrow 2 assets. To borrow another asset after that, fully repay one of them first.",
     );
   });
 

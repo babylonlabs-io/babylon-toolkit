@@ -79,7 +79,7 @@ const NETWORK_FEE_TESTID = '[data-testid="reorder-network-fee"]';
 /** core-ui FullScreenDialog's root, which every V3ModalShell overlay renders into. */
 const DIALOG_SELECTOR = ".bbn-dialog-fullscreen";
 /** COPY.reorder.modalTitle */
-const REORDER_DIALOG_TITLE = "Reorder Vaults";
+const REORDER_DIALOG_TITLE = "Reorder BTCVaults";
 /** COPY.reorder.successTitle */
 const REORDER_SUCCESS_TITLE = "BTCVault order updated";
 /** COPY.reorder.moveUp(formatOrdinal(2)) */

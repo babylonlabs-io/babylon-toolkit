@@ -37,6 +37,7 @@ import {
   writeCaptures,
 } from "./capture";
 import {
+  checkedOutCopy,
   flowScreenshotFileName,
   LIQUIDATION_CHART_STOP,
   LIQUIDATION_SMALL_POSITION_STOP,
@@ -222,7 +223,13 @@ for (const viewport of VISUAL_VIEWPORTS) {
         ).toHaveAttribute("data-severity", "yellow");
         const action = page
           .getByTestId("position-notification-banner")
-          .getByRole("button", { name: "Apply Optimal Order", exact: true });
+          .getByRole("button", {
+            name: checkedOutCopy("applyOptimalOrder", [
+              "Apply this order",
+              "Apply Optimal Order",
+            ]),
+            exact: true,
+          });
         await expect(action).toBeVisible();
         const noticeBottom = await notice.evaluate(
           (element) => element.getBoundingClientRect().bottom,

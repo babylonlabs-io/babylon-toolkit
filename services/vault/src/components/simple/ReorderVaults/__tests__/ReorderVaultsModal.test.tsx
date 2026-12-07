@@ -156,7 +156,7 @@ describe("ReorderVaultsModal — the last failure is dropped when the modal clos
     rerender(renderModal(false));
     rerender(renderModal(true));
 
-    expect(screen.getByText("Reorder Vaults")).toBeInTheDocument();
+    expect(screen.getByText("Reorder BTCVaults")).toBeInTheDocument();
     expect(screen.queryByText("Transaction failed")).not.toBeInTheDocument();
   });
 

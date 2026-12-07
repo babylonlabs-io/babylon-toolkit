@@ -20,10 +20,10 @@ import {
   VISUAL_VIEWPORTS,
 } from "./targets";
 
-const EXPECT_REPAYMENT_NOTICE =
+const EXPECT_APPROVED_NOTICE =
   !process.env.CAPTURE_ROOT?.endsWith("/baseline") ||
   readFileSync(new URL("../../src/copy.ts", import.meta.url), "utf8").includes(
-    "When you reach this limit, fully repay an existing loan before you borrow a different asset.",
+    "To borrow a different asset, fully repay this one first.",
   );
 
 test.beforeAll(ensureOutputDir);
@@ -52,17 +52,17 @@ for (const theme of ["light", "dark"] as const) {
           },
           { module: "/src/overrides/borrowReserveLimit.ts", limit },
         );
+        const approvedNotice =
+          limit === 1
+            ? "Once you choose an asset, your position is tied to it. To borrow a different asset, fully repay this one first."
+            : "Once you choose an asset, this position can borrow 2 assets. To borrow another asset after that, fully repay one of them first.";
         const repaymentNotice =
           limit === 1
             ? "Once you choose an asset, your position is tied to it. When you reach this limit, fully repay an existing loan before you borrow a different asset."
             : "Once you choose an asset, this position can borrow 2 assets. When you reach this limit, fully repay an existing loan before you borrow a different asset.";
-        const originalNotice =
-          limit === 1
-            ? "Once you choose an asset, your position is tied to it. To borrow a different asset, you'll need to create a new position."
-            : "Once you choose an asset, this position can borrow 2 assets. To borrow a different asset, you'll need to create a new position.";
-        const expected = EXPECT_REPAYMENT_NOTICE
-          ? repaymentNotice
-          : originalNotice;
+        const expected = EXPECT_APPROVED_NOTICE
+          ? approvedNotice
+          : repaymentNotice;
         const notice = page.getByText(expected, { exact: true });
         await expect(
           page.getByText("No active loans", { exact: true }),

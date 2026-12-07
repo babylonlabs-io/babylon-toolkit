@@ -2,7 +2,7 @@
  * WalletLockedCallout
  *
  * The "Bitcoin wallet is locked" notice, with an "Unlock wallet" action. Shown
- * by Deposit Progress, Reclaim and Refund while the BTC wallet reports a lock.
+ * by Deposit progress, Reclaim and Refund while the BTC wallet reports a lock.
  *
  * The action only asks the wallet to unlock (`useBtcWalletUnlock` →
  * `reconnect()`). It never signs and never retries a flow, so it cannot start
