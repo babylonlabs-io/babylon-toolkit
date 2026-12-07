@@ -135,7 +135,7 @@ function reorderErrorMessage(error: unknown): string {
     return COPY.reorder.collateralVerificationFailed;
   }
   if (error instanceof Error) {
-    return mapViemErrorToContractError(error, "Reorder Vaults").message;
+    return mapViemErrorToContractError(error, COPY.reorder.modalTitle).message;
   }
   return COPY.reorder.unexpectedError;
 }

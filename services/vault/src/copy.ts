@@ -3584,7 +3584,6 @@ export const COPY = {
         "To have fewer BTCVaults, you would need to withdraw some and deposit again, which takes several days and costs fees. A liquidation seizes whole BTCVaults, so larger ones mean more BTC seized at a time.",
     },
     maxVaults: {
-      // Figma v3 §9 verbatim: the title drops the "BTC" qualifier the body keeps.
       titleV3: MAX_VAULTS_REACHED_TEXT,
       detail: (cap: number) =>
         `This position already has the maximum number of BTCVaults (${cap}).`,
