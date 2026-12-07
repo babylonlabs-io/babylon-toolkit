@@ -13,7 +13,7 @@ export interface WalletMenuProps {
   btcAddress?: string;
   bbnAddress?: string;
   ethAddress?: string;
-  selectedWallets: Partial<Record<WalletChain, { name: string; icon: string; iconBackground?: string }>>;
+  selectedWallets: Partial<Record<WalletChain, { name: string; icon: string; iconBackground?: string; fallbackIcon?: string }>>;
   /**
    * Called with no chain by the disconnect-everything button, and with a
    * single chain by each wallet card's own control. Handlers must honour the
@@ -152,6 +152,7 @@ export const WalletMenu: React.FC<WalletMenuProps> = ({
               walletName={selectedWallets["BTC"]?.name}
               walletIcon={selectedWallets["BTC"]?.icon}
               walletIconBackground={selectedWallets["BTC"]?.iconBackground}
+              walletFallbackIcon={selectedWallets["BTC"]?.fallbackIcon}
               address={btcAddress}
               isCopied={isCopied("btc")}
               onCopy={() => copyToClipboard("btc", btcAddress)}
@@ -171,6 +172,7 @@ export const WalletMenu: React.FC<WalletMenuProps> = ({
               walletName={selectedWallets["BBN"]?.name}
               walletIcon={selectedWallets["BBN"]?.icon}
               walletIconBackground={selectedWallets["BBN"]?.iconBackground}
+              walletFallbackIcon={selectedWallets["BBN"]?.fallbackIcon}
               address={bbnAddress}
               isCopied={isCopied("bbn")}
               onCopy={() => copyToClipboard("bbn", bbnAddress)}
@@ -189,6 +191,7 @@ export const WalletMenu: React.FC<WalletMenuProps> = ({
               walletName={selectedWallets["ETH"]?.name}
               walletIcon={selectedWallets["ETH"]?.icon}
               walletIconBackground={selectedWallets["ETH"]?.iconBackground}
+              walletFallbackIcon={selectedWallets["ETH"]?.fallbackIcon}
               address={ethAddress}
               isCopied={isCopied("eth")}
               onCopy={() => copyToClipboard("eth", ethAddress)}

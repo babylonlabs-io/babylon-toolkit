@@ -1,6 +1,8 @@
 /**
  * Resolve the wallet metadata (name + icon) used to render the connected-wallet
- * avatars in the header and the wallet menu.
+ * avatars in the header and the wallet menu. Each entry also carries the chain
+ * connector's bundled icon as `fallbackIcon`, shown if the wallet icon fails to
+ * load.
  *
  * The header/menu connection state and addresses come from the provider hooks
  * (`useBTCWallet` / `useETHWallet`), but the icon historically came only from
@@ -22,6 +24,8 @@ interface WalletDisplayMeta {
   name: string;
   icon: string;
   iconBackground?: string;
+  /** The chain's bundled icon, shown when `icon` fails to load. */
+  fallbackIcon?: string;
 }
 
 /** Minimal shape we read off an `IWallet` — keeps this helper test-friendly. */
@@ -34,6 +38,7 @@ interface WalletLike {
 
 /** Minimal shape we read off a chain `WalletConnector`. */
 interface ConnectorLike {
+  icon: string;
   connectedWallet: WalletLike | null;
   wallets: WalletLike[];
 }
@@ -52,6 +57,7 @@ function resolveChainWallet(
         name: wallet.name,
         icon: wallet.icon,
         iconBackground: wallet.iconBackground,
+        fallbackIcon: connector?.icon,
       }
     : undefined;
 }
