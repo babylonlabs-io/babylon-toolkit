@@ -28,6 +28,15 @@ import { formatBtcAmount } from "@/utils/formatting";
 
 const FEE_SELECTOR_COPY = COPY.deposit.feeSelector;
 
+/**
+ * Figma 13486:101880: the selected rate segment is outlined in the brand
+ * orange and filled with 10% of it over background/secondary; the others keep
+ * the plain stroke.
+ */
+const SELECTED_SEGMENT_CLASS =
+  "border-secondary-main bg-background-secondary bg-gradient-to-r from-secondary-main/10 to-secondary-main/10";
+const UNSELECTED_SEGMENT_CLASS = "border-secondary-strokeLight";
+
 type TierKey = "slow" | "avg" | "fast" | "custom";
 
 interface FeeRateSelectorProps {
@@ -212,15 +221,13 @@ export function FeeRateSelector({
             type="button"
             aria-pressed={selectedKey === tier.key}
             onClick={() => setSelectedKey(tier.key)}
-            className={`flex flex-col items-center gap-0.5 rounded border px-1.5 py-1.5 text-center ${
+            className={`flex flex-col items-center gap-0.5 rounded border p-2 text-center ${
               selectedKey === tier.key
-                ? "border-accent-primary bg-accent-primary/10"
-                : "border-secondary-strokeLight"
+                ? SELECTED_SEGMENT_CLASS
+                : UNSELECTED_SEGMENT_CLASS
             }`}
           >
-            <Text variant="caption" className="font-medium">
-              {tier.label}
-            </Text>
+            <Text variant="body2">{tier.label}</Text>
             <Text variant="caption" className="whitespace-nowrap">
               <span className="text-accent-primary">
                 {tier.rate} {FEE_SELECTOR_COPY.cardUnit}
@@ -233,15 +240,13 @@ export function FeeRateSelector({
           type="button"
           aria-pressed={selectedKey === "custom"}
           onClick={() => setSelectedKey("custom")}
-          className={`flex items-center justify-center rounded border px-2 py-1.5 ${
+          className={`flex items-center justify-center rounded border p-2 ${
             selectedKey === "custom"
-              ? "border-accent-primary bg-accent-primary/10"
-              : "border-secondary-strokeLight"
+              ? SELECTED_SEGMENT_CLASS
+              : UNSELECTED_SEGMENT_CLASS
           }`}
         >
-          <Text variant="caption" className="font-medium">
-            {FEE_SELECTOR_COPY.customLabel}
-          </Text>
+          <Text variant="body2">{FEE_SELECTOR_COPY.customLabel}</Text>
         </button>
       </div>
 
