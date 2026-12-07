@@ -32,7 +32,9 @@ import {
 import { ubbnToBaby } from "@/ui/common/utils/bbn";
 import { maxDecimals } from "@/ui/common/utils/maxDecimals";
 import { formatBalance } from "@/ui/common/utils/formatCryptoBalance";
+import { isWalletRequestRejected } from "@/ui/common/utils/isWalletRequestRejected";
 import { useCombinedRewardsService } from "@/ui/common/hooks/services/useCombinedRewardsService";
+import { useLogger } from "@/ui/common/hooks/useLogger";
 import {
   ClaimStatus,
   ClaimStatusModal,
@@ -51,9 +53,37 @@ const formatter = Intl.NumberFormat("en", {
 
 const MAX_DECIMALS = 6;
 
+/** Sentry `flow` tag and breadcrumb category for the claim on this page. */
+const CLAIM_REWARDS_FLOW = "claim_rewards";
+
+/** Shown and reported when a claim throws a value with no readable message. */
+const UNKNOWN_CLAIM_ERROR_MESSAGE = "Unknown error";
+
+/**
+ * Returns the thrown value as an Error. A wallet can throw a plain object in
+ * place of an Error, so its string `message` is read. The object itself is not
+ * serialised, because it can carry the wallet address.
+ */
+function toClaimError(error: unknown): Error {
+  if (error instanceof Error) return error;
+  if (typeof error === "string") return new Error(error);
+  if (
+    typeof error === "object" &&
+    error !== null &&
+    "message" in error &&
+    typeof error.message === "string" &&
+    error.message
+  ) {
+    return new Error(error.message);
+  }
+
+  return new Error(UNKNOWN_CLAIM_ERROR_MESSAGE);
+}
+
 function RewardsPageContent() {
   const { open: openWidget } = useWalletConnect();
-  const { loading: cosmosWalletLoading } = useCosmosWallet();
+  const { loading: cosmosWalletLoading, walletName } = useCosmosWallet();
+  const logger = useLogger();
   const { logo, coinSymbol: bbnCoinSymbol } = getNetworkConfigBBN();
   const { coinSymbol: btcCoinSymbol } = getNetworkConfigBTC();
   const navigate = useNavigate();
@@ -241,8 +271,12 @@ function RewardsPageContent() {
         babyRewards: babyRewardsToClaim,
       });
       setCombinedFeeUbbn(fee);
-    } catch (error) {
-      console.error("Error estimating combined claim gas:", error);
+    } catch {
+      // The claim can still proceed and repeats this estimate when it signs, so
+      // a real failure is reported there.
+      logger.warn("Failed to estimate combined claim gas", {
+        category: CLAIM_REWARDS_FLOW,
+      });
       setCombinedFeeUbbn(0);
     }
 
@@ -336,9 +370,15 @@ function RewardsPageContent() {
       setClaimResults(results);
       setClaimStatus(ClaimStatus.SUCCESS);
     } catch (error) {
-      console.error("Error claiming rewards:", error);
-      const errorMessage =
-        error instanceof Error ? error.message : String(error);
+      const claimError = toClaimError(error);
+      const errorMessage = claimError.message;
+
+      // A declined wallet prompt is a user choice, not a failure.
+      if (!isWalletRequestRejected(errorMessage)) {
+        logger.error(claimError, {
+          tags: { flow: CLAIM_REWARDS_FLOW, walletType: walletName },
+        });
+      }
 
       const results: ClaimResult[] = [];
       // When claiming both reward types, show a single combined error result

@@ -1,6 +1,7 @@
 import { Text, Copy, CopyIcon } from "@babylonlabs-io/core-ui";
 
 import { BABYLON_EXPLORER } from "@/ui/common/constants";
+import { isWalletRequestRejected } from "@/ui/common/utils/isWalletRequestRejected";
 import { trim } from "@/ui/common/utils/trim";
 
 import type { ClaimResult } from "./ClaimStatusModal";
@@ -28,9 +29,7 @@ function Row({
   const tx = result?.txHash ?? "";
 
   // Show "Request rejected" for user rejections, "Failed" for all other errors
-  const isRejectedByUser = result?.errorMessage
-    ?.toLowerCase()
-    .includes("request rejected");
+  const isRejectedByUser = isWalletRequestRejected(result?.errorMessage);
   const displayText = isRejectedByUser ? "Request rejected" : "Failed";
 
   const showErrorMessageCopyButton = Boolean(
