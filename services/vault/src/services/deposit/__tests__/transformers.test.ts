@@ -28,7 +28,7 @@ describe("Deposit Transformers", () => {
         getPeginState(ContractStatus.ACTIVE, { isInUse: true }).displayLabel,
       ).toBe("In use");
       expect(getPeginState(ContractStatus.REDEEMED).displayLabel).toBe(
-        "Redeem in progress",
+        "Withdrawal in progress",
       );
       expect(getPeginState(ContractStatus.LIQUIDATED).displayLabel).toBe(
         "Liquidated",
@@ -38,7 +38,7 @@ describe("Deposit Transformers", () => {
       );
       expect(
         getPeginState(ContractStatus.DEPOSITOR_WITHDRAWN).displayLabel,
-      ).toBe("Redeemed");
+      ).toBe("Withdrawn");
     });
 
     it("should prioritize local status when present", () => {

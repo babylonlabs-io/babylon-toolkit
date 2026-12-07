@@ -100,7 +100,7 @@ const VIEW_DETAILS_LABEL = "View Details";
 /** `COPY.pegin.labels.EXPIRED`. */
 const EXPIRED_LABEL = "Expired";
 /** `COPY.pegin.labels.REDEEM_IN_PROGRESS`. */
-const REDEEM_IN_PROGRESS_LABEL = "Redeem in progress";
+const REDEEM_IN_PROGRESS_LABEL = "Withdrawal in progress";
 /** `COPY.pegin.labels.REFUNDING`. */
 const REFUNDING_LABEL = "Refunding";
 /** The head of `COPY.pegin.messages.refundAvailableIn`. */
