@@ -90,7 +90,7 @@ interface CaughtError {
 }
 
 // ---------------------------------------------------------------------------
-// Sign Payouts Content
+// Sign payouts Content
 // ---------------------------------------------------------------------------
 
 export interface ResumeSignContentProps {
@@ -368,7 +368,7 @@ function ResumeBroadcastContentConnected({
 }
 
 // ---------------------------------------------------------------------------
-// Submit WOTS Key Content
+// Submit WOTS key Content
 // ---------------------------------------------------------------------------
 
 export interface ResumeWotsContentProps {
@@ -563,7 +563,7 @@ function ResumeWotsContentConnected({
       });
 
       // Recorded regardless of mount: the submission landed, so the dashboard
-      // row must stop offering "Submit WOTS Key" even if the user already
+      // row must stop offering "Submit WOTS key" even if the user already
       // closed this modal. The store is app-scoped, not tied to this tree.
       markWotsSubmitted(activity.id);
 
@@ -578,16 +578,20 @@ function ResumeWotsContentConnected({
       // so a real WOTS-submission / derivation-drift failure is worth knowing
       // even if the user has already closed the modal. Only the UI update below
       // is mount-gated. A mismatch is flagged for faceting.
+      // The VP reports a mismatch in its own words; the local pre-flight
+      // above throws the callout body itself.
+      const wotsMismatch =
+        isWotsMismatchError(err) ||
+        (err instanceof Error &&
+          err.message === COPY.deposit.resume.wotsMismatchError);
       captureFunnelFailure(TELEMETRY_STAGE.ACTIVATION_WOTS, err, activity.id, {
-        extra: { wotsMismatch: isWotsMismatchError(err) },
+        extra: { wotsMismatch },
       });
       if (mountedRef.current) {
         // VP-side mismatch gets the same wording as the local pre-flight
         // so the user can act on either path.
         setError({
-          raw: isWotsMismatchError(err)
-            ? COPY.deposit.resume.wotsMismatchError
-            : err,
+          raw: wotsMismatch ? COPY.deposit.resume.wotsMismatchError : err,
         });
         setLoading(false);
       }

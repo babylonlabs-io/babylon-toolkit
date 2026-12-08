@@ -45,8 +45,8 @@ export const ErrorInlineActions: Story = {
     children:
       "BTC has dropped below your liquidation price ($88,400). Anyone can liquidate your position at any moment.",
     actions: [
-      { label: "Add Collateral", emphasis: "primary", onClick: () => {} },
-      { label: "Repay Debt", emphasis: "secondary", onClick: () => {} },
+      { label: "Add collateral", emphasis: "primary", onClick: () => {} },
+      { label: "Repay debt", emphasis: "secondary", onClick: () => {} },
     ],
   },
 };
@@ -143,7 +143,7 @@ export const SuggestionBelowActions: Story = {
     ),
     actionsPlacement: "below",
     actions: [
-      { label: "Apply Optimal Order", emphasis: "primary", onClick: () => {} },
+      { label: "Apply this order", emphasis: "primary", onClick: () => {} },
     ],
   },
 };

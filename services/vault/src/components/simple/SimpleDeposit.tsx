@@ -417,9 +417,7 @@ function SimpleDepositContent({
       // The underlying provider throws dev-facing strings (e.g. "BTC wallet
       // provider returned an empty address"). Surface a single polished
       // message so users always see a consistent recovery instruction.
-      setWalletConnectionError(
-        "Could not reconnect your BTC wallet. Please open the wallet extension to confirm it is unlocked and authorized, then try again.",
-      );
+      setWalletConnectionError(COPY.deposit.form.reconnectWalletFailed);
     } finally {
       setIsReconnectingWallet(false);
     }
@@ -428,7 +426,7 @@ function SimpleDepositContent({
   const handleDeposit = async () => {
     // Kill-switch / pause guard on the submit path: blocks the deposit flow even
     // if a deposit entry point that bypasses the disabled buttons (e.g. the
-    // Activity empty-state CTA or the urgent Add Collateral banner) opens this
+    // Activity empty-state CTA or the urgent Add collateral banner) opens this
     // dialog.
     if (isDepositBlocked(gate)) return;
 
@@ -624,7 +622,7 @@ function SimpleDepositContent({
                   canConnectBtcWallet,
                   // A click-time liveness failure OR the proactive lock poll
                   // promotes the CTA to the reconnect/unlock action. A lock
-                  // relabels the CTA to "Unlock Wallet to Deposit" (see
+                  // relabels the CTA to "Unlock wallet to deposit" (see
                   // getDepositCtaState) instead of showing a red inline string; a
                   // liveness failure keeps its detail message. A dead
                   // extension channel (`needsPageReload`) promotes it to a

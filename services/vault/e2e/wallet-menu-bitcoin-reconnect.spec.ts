@@ -30,14 +30,14 @@ import {
 /** core-ui `Portal` root. Every dialog renders inside one. */
 const PORTAL_ROOT = ".portal-root";
 /** Entry page hero heading, shown before any wallet connects. */
-const ENTRY_HEADING = "Borrow against native Bitcoin, trustlessly.";
+const ENTRY_HEADING = "Borrow against native Bitcoin with Trustless Bitcoin Vaults.";
 /** First vite compile of a cold server. */
 const APP_BOOT_TIMEOUT_MS = 30_000;
 
 /** wallet-connector dialog headings. */
-const CHAIN_LIST_HEADING = "Connect Wallets";
-const BTC_WALLET_LIST_HEADING = "Select Bitcoin Wallet";
-const CONNECTION_FAILED_HEADING = "Connection Failed";
+const CHAIN_LIST_HEADING = "Connect wallets";
+const BTC_WALLET_LIST_HEADING = "Select Bitcoin wallet";
+const CONNECTION_FAILED_HEADING = "Connection failed";
 /** wallet-connector title for UniSat's APPROVAL_PENDING refusal. */
 const APPROVAL_PENDING_HEADING = "Wallet Request Pending";
 /** Part of the UniSat adapter's APPROVAL_PENDING message. */
@@ -49,12 +49,12 @@ const DONE_LABEL = "Done";
 /**
  * core-ui `WalletMenuCard` titles and `WalletMenu` disconnect labels. Every
  * match on them is exact: by default "Bitcoin Wallet" would also match the
- * "Connect Bitcoin wallet" entry, and "Disconnect Wallet" the plural label.
+ * "Connect Bitcoin wallet" entry, and "Disconnect wallet" the plural label.
  */
 const ETH_CARD = "Ethereum Wallet";
 const BTC_CARD = "Bitcoin Wallet";
-const DISCONNECT_ONE_LABEL = "Disconnect Wallet";
-const DISCONNECT_BOTH_LABEL = "Disconnect Wallets";
+const DISCONNECT_ONE_LABEL = "Disconnect wallet";
+const DISCONNECT_BOTH_LABEL = "Disconnect wallets";
 /** The wallet menu's Bitcoin connect entry and `COPY.wallet.btcAction.connect`. */
 const CONNECT_BTC_TESTID = "wallet-menu-connect-btc";
 const CONNECT_BTC_LABEL = "Connect Bitcoin wallet";

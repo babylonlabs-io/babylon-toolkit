@@ -99,7 +99,7 @@ const FIRST_EVENT_BLOCK = 11_313_642;
 const BLOCKS_PER_DAY = 7_200;
 
 /** `COPY.activity.filterAll`: the filter trigger with nothing picked. */
-const SHOW_ALL_LABEL = "Show All";
+const SHOW_ALL_LABEL = "Show all";
 /** `COPY.activity.filterTypes.Withdraw`. */
 const WITHDRAWALS_OPTION = "Withdrawals";
 /** `COPY.activity.typeLabels.Withdraw`. */
@@ -107,7 +107,7 @@ const WITHDRAW_ROW_LABEL = "Withdraw";
 /** `COPY.activity.typeLabels.Redeem`. */
 const REDEEM_ROW_LABEL = "Redeem";
 /** `COPY.activity.hashPending`. */
-const HASH_PENDING_LABEL = "Pending…";
+const HASH_PENDING_LABEL = "Pending...";
 /** Where a signet BTC hash links (`getBtcExplorerTxUrl`). */
 const SIGNET_TX_URL = "https://mempool.space/signet/tx/";
 

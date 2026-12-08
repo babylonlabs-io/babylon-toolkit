@@ -23,7 +23,7 @@ import {
 } from "@/utils/queryKeys";
 
 /**
- * True when the "Apply Optimal Order" optimizer would move the position away
+ * True when the "Apply this order" optimizer would move the position away
  * from `orderedIds` once debt is open. Restoring such an order would only make
  * the two prompts recommend opposite orders, so the split warning defers to it.
  * Evaluates the vault order using live debt when at or above dust and a

@@ -2,7 +2,7 @@
  * A Bitcoin wallet that locks while a deposit waits on it can be unlocked from
  * the deposit's lock notice, without a second signing request (#2746).
  *
- * After "Sign Transaction" the deposit asks the wallet for its accounts (the
+ * After "Sign transaction" the deposit asks the wallet for its accounts (the
  * liveness probe) before anything is signed. Here the fake UniSat locks at
  * that moment, so that request is left waiting, as a locked UniSat holds every
  * request until the user unlocks it. The app's lock probe then sees the lock
@@ -66,7 +66,7 @@ const AMOUNT_TO_SUBMIT_BTC = "0.02";
 const SELECT_PROVIDER_LABEL = "Select vault provider";
 const SELECTABLE_PROVIDER_ROW = "button[aria-pressed]:not([disabled])";
 /** `COPY.deposit.progress.buttons.signTransaction`. */
-const SIGN_TRANSACTION_LABEL = "Sign Transaction";
+const SIGN_TRANSACTION_LABEL = "Sign transaction";
 /** `COPY.deposit.errors.positionCapacityExceeded.title`. */
 const POSITION_FULL_TITLE = "Not enough room in your position";
 /** `COPY.wallet.liveness.errorTitle`. */

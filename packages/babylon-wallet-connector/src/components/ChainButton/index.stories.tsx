@@ -15,14 +15,14 @@ type Story = StoryObj<typeof meta>;
 
 export const Default: Story = {
   args: {
-    title: "Select Bitcoin Wallet",
+    title: "Select Bitcoin wallet",
     logo: "/images/chains/bitcoin.png",
   },
 };
 
 export const Connected: Story = {
   args: {
-    title: "Select Bitcoin Wallet",
+    title: "Select Bitcoin wallet",
     logo: "/images/chains/bitcoin.png",
     children: (
       <ConnectedWallet
