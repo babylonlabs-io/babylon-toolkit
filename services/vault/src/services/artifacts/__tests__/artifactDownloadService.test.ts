@@ -70,8 +70,10 @@ const CHUNK_BYTES = 1024;
 
 const ARTIFACTS_BASE_URL = "https://proxy.example.com/artifacts/0xVP";
 const DEPOSIT_URL = `${ARTIFACTS_BASE_URL}/${PEGIN_TXID}`;
-const MANIFEST_URL = `${DEPOSIT_URL}/manifest`;
-const sessionUrl = (pk: string) => `${DEPOSIT_URL}/sessions/${pk}`;
+const DEPOSITOR_QUERY = `?depositor=${DEPOSITOR_ETH}`;
+const MANIFEST_URL = `${DEPOSIT_URL}/manifest${DEPOSITOR_QUERY}`;
+const sessionUrl = (pk: string) =>
+  `${DEPOSIT_URL}/sessions/${pk}${DEPOSITOR_QUERY}`;
 
 const tx = (previousOutput: string) => ({
   tx: {
@@ -234,7 +236,7 @@ function fakeVp(
       requests.push(url);
       if (init.signal) signals.push(init.signal);
       init.signal?.throwIfAborted();
-      if (url === `${depositUrl}/manifest`) {
+      if (url === `${depositUrl}/manifest${DEPOSITOR_QUERY}`) {
         return jsonResponse({
           tx_graph_json: graph,
           verifying_key_hex: VERIFYING_KEY_HEX,
@@ -249,7 +251,11 @@ function fakeVp(
           ),
         });
       }
-      const pk = url.slice(`${depositUrl}/sessions/`.length);
+      if (!url.endsWith(DEPOSITOR_QUERY))
+        return new Response(null, { status: 400 });
+      const pk = url
+        .slice(`${depositUrl}/sessions/`.length)
+        .slice(0, -DEPOSITOR_QUERY.length);
       const bytes = sessions[pk];
       if (!bytes) return new Response(null, { status: 404 });
       return hooks.onSession?.(pk, init) ?? sessionResponse(bytes);
@@ -1006,8 +1012,8 @@ describe("fetchAndDownloadArtifacts", () => {
       expectedAudienceXOnlyPubkey: DEPOSITOR_PK,
     });
     expect(vp.requests).toEqual([
-      `${PROXY_BASE}/${PEGIN_TXID}/manifest`,
-      `${PROXY_BASE}/${PEGIN_TXID}/sessions/${CHALLENGER_PUBKEY}`,
+      `${PROXY_BASE}/${PEGIN_TXID}/manifest${DEPOSITOR_QUERY}`,
+      `${PROXY_BASE}/${PEGIN_TXID}/sessions/${CHALLENGER_PUBKEY}${DEPOSITOR_QUERY}`,
     ]);
     const fetchMock = vi.mocked(vp.fetchImpl);
     for (const [, init] of fetchMock.mock.calls) {

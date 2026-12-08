@@ -16,6 +16,8 @@ import {
 
 const BASE = "https://proxy.example.com/artifacts/0xVP";
 const TXID = "ab".repeat(32);
+const DEPOSITOR = "0x1234567890abcdef1234567890abcdef12345678";
+const QUERY = `?depositor=${DEPOSITOR}`;
 const KEY_A = "11".repeat(32);
 const KEY_B = "22".repeat(32);
 const SESSION_A = new Uint8Array(32 * 1024).fill(1);
@@ -112,7 +114,7 @@ function hangingFetch() {
 const getToken = () => Promise.resolve(TOKEN);
 const sessionA = {
   key: KEY_A,
-  url: `${BASE}/${TXID}/sessions/${KEY_A}`,
+  url: `${BASE}/${TXID}/sessions/${KEY_A}${QUERY}`,
   byteLength: SESSION_A.byteLength,
 };
 
@@ -120,15 +122,21 @@ const parse = (body: unknown, status = 200) =>
   fetchRecoveryKitManifest(
     BASE,
     TXID,
+    DEPOSITOR,
     getToken,
     undefined,
     fetchReturning(jsonResponse(body, status)),
   );
 
 const manifestError = (fetchMock: typeof fetch) =>
-  fetchRecoveryKitManifest(BASE, TXID, getToken, undefined, fetchMock).catch(
-    (e: unknown) => e,
-  );
+  fetchRecoveryKitManifest(
+    BASE,
+    TXID,
+    DEPOSITOR,
+    getToken,
+    undefined,
+    fetchMock,
+  ).catch((e: unknown) => e);
 
 afterEach(() => {
   vi.useRealTimers();
@@ -139,8 +147,15 @@ describe("fetchRecoveryKitManifest", () => {
     const fetchMock = fetchReturning(
       jsonResponse(manifest({ [KEY_A]: SESSION_A })),
     );
-    await fetchRecoveryKitManifest(BASE, TXID, getToken, undefined, fetchMock);
-    expect(fetchMock.mock.calls[0][0]).toBe(`${BASE}/${TXID}/manifest`);
+    await fetchRecoveryKitManifest(
+      BASE,
+      TXID,
+      DEPOSITOR,
+      getToken,
+      undefined,
+      fetchMock,
+    );
+    expect(fetchMock.mock.calls[0][0]).toBe(`${BASE}/${TXID}/manifest${QUERY}`);
     expect(fetchMock.mock.calls[0][1].headers.Authorization).toBe(
       `Bearer ${TOKEN}`,
     );
@@ -154,11 +169,12 @@ describe("fetchRecoveryKitManifest", () => {
     await fetchRecoveryKitManifest(
       BASE,
       TXID.toUpperCase(),
+      DEPOSITOR,
       getToken,
       undefined,
       fetchMock,
     );
-    expect(fetchMock.mock.calls[0][0]).toBe(`${BASE}/${TXID}/manifest`);
+    expect(fetchMock.mock.calls[0][0]).toBe(`${BASE}/${TXID}/manifest${QUERY}`);
   });
 
   it("parses the graph and orders sessions by key", async () => {
@@ -169,7 +185,7 @@ describe("fetchRecoveryKitManifest", () => {
     expect(m.verifyingKeyHex).toBe("abcd");
     expect(m.sessions.get(KEY_A)).toEqual({
       key: KEY_A,
-      url: `${BASE}/${TXID}/sessions/${KEY_A}`,
+      url: `${BASE}/${TXID}/sessions/${KEY_A}${QUERY}`,
       byteLength: SESSION_A.byteLength,
     });
   });
@@ -242,6 +258,7 @@ describe("fetchRecoveryKitManifest", () => {
       fetchRecoveryKitManifest(
         BASE,
         TXID,
+        DEPOSITOR,
         getToken,
         undefined,
         fetchReturning(response),
@@ -281,6 +298,7 @@ describe("fetchRecoveryKitManifest", () => {
       fetchRecoveryKitManifest(
         BASE,
         TXID,
+        DEPOSITOR,
         getToken,
         undefined,
         fetchReturning(new Response("{}", { status: 200, headers })),
@@ -344,6 +362,7 @@ describe("fetchRecoveryKitManifest", () => {
     await fetchRecoveryKitManifest(
       BASE,
       TXID,
+      DEPOSITOR,
       () => Promise.resolve(null),
       undefined,
       fetchMock,
@@ -363,6 +382,7 @@ describe("fetchRecoveryKitManifest", () => {
       const pending = fetchRecoveryKitManifest(
         BASE,
         TXID,
+        DEPOSITOR,
         getToken,
         undefined,
         fetchMock,
@@ -404,6 +424,7 @@ describe("fetchRecoveryKitManifest", () => {
     const pending = fetchRecoveryKitManifest(
       BASE,
       TXID,
+      DEPOSITOR,
       getToken,
       controller.signal,
       fetchMock,
@@ -457,6 +478,7 @@ describe("fetchRecoveryKitManifest", () => {
     const pending = fetchRecoveryKitManifest(
       BASE,
       TXID,
+      DEPOSITOR,
       getToken,
       undefined,
       fetchMock,
@@ -784,6 +806,7 @@ describe("downloadRecoveryKitSession", () => {
     const pending = fetchRecoveryKitManifest(
       BASE,
       TXID,
+      DEPOSITOR,
       getToken,
       undefined,
       fetchMock,

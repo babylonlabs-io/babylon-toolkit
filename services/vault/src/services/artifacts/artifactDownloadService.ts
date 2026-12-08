@@ -177,6 +177,7 @@ export async function downloadRecoveryKit(
     const manifest = await fetchRecoveryKitManifest(
       source.artifactsBaseUrl,
       identity.peginTxid,
+      identity.depositorEthAddress,
       source.getToken,
       signal,
       source.fetchImpl,

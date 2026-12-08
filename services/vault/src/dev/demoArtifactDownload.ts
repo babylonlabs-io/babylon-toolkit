@@ -264,7 +264,8 @@ function demoFetch(
   const depositUrl = `${DEMO_ARTIFACTS_BASE_URL}/${request.peginTxid.toLowerCase()}`;
 
   return async (input, init) => {
-    const url = String(input);
+    // The proxy keeps the depositor query for itself and does not send it on.
+    const url = String(input).split("?")[0];
     const signal = init?.signal;
 
     if (url === `${depositUrl}/manifest`) {
