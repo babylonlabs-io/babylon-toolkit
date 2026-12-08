@@ -54,17 +54,20 @@ export function computeTotalEstimateMinutes(requiredDepth: number): number {
 /**
  * Estimated minutes until the deposit activates, for the /vaults pending row.
  * Same model as {@link computeTotalEstimateMinutes}, less the depth already
- * confirmed: it floors at the pipeline overhead once the required depth is
- * met, and never goes negative. `null` confirmations (no poll result yet)
- * returns `null` — there is no estimate until the first poll lands.
+ * confirmed. `null` confirmations (no poll result yet) returns `null` — there
+ * is no estimate until the first poll lands. Once the required depth is met it
+ * also returns `null`: the deposit then waits on the vault provider, whose
+ * pace no estimate tracks, so the row shows what it is waiting for instead.
  */
 export function pendingActivationEstimateMinutes(
   confirmations: number | null,
   requiredDepth: number,
 ): number | null {
   if (confirmations === null) return null;
-  return (
-    (computeRemainingEstimateMinutes(confirmations, requiredDepth) ?? 0) +
-    DEPOSIT_PIPELINE_OVERHEAD_MINS
+  const remaining = computeRemainingEstimateMinutes(
+    confirmations,
+    requiredDepth,
   );
+  if (remaining === null) return null;
+  return remaining + DEPOSIT_PIPELINE_OVERHEAD_MINS;
 }

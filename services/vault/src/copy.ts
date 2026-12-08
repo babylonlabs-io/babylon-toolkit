@@ -198,8 +198,8 @@ export const COPY = {
       ACTIVATION_INCOMPLETE: "Activation incomplete",
       AVAILABLE: "Available",
       IN_USE: "In use",
-      REDEEM_IN_PROGRESS: "Redeem in progress",
-      REDEEMED: "Redeemed",
+      REDEEM_IN_PROGRESS: "Withdrawal in progress",
+      REDEEMED: "Withdrawn",
       CLAIMED_BY_KEEPER: "Claimed by vault keeper",
       LIQUIDATED: "Liquidated",
       EXPIRED: "Expired",
@@ -2299,7 +2299,7 @@ export const COPY = {
     // Caption under the reclaimable amount on the row.
     rowMetricLabel: "reclaimable",
     // Status-cell label while a sweep is broadcast but not yet confirmed.
-    // Replaces the vault's own "Redeemed" for the duration, the same way the
+    // Replaces the vault's own "Withdrawn" for the duration, the same way the
     // refund path shows "Refunding" before "Refunded".
     rowStatusReclaiming: "Reclaiming",
     review: {

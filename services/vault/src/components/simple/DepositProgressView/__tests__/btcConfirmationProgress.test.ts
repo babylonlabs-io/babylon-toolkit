@@ -75,8 +75,8 @@ describe("pendingActivationEstimateMinutes", () => {
     expect(pendingActivationEstimateMinutes(4, 6)).toBe(30);
   });
 
-  it("floors at the pipeline overhead at and past the required depth", () => {
-    expect(pendingActivationEstimateMinutes(6, 6)).toBe(10);
-    expect(pendingActivationEstimateMinutes(8, 6)).toBe(10);
+  it("has no estimate at and past the required depth", () => {
+    expect(pendingActivationEstimateMinutes(6, 6)).toBeNull();
+    expect(pendingActivationEstimateMinutes(8, 6)).toBeNull();
   });
 });
