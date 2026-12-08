@@ -485,7 +485,10 @@ export function DepositForm({
 
   return (
     <div className="flex w-full flex-col gap-4">
-      <Card variant="filled" className="flex flex-col gap-4 !rounded-lg">
+      <Card
+        variant="filled"
+        className="flex flex-col gap-4 !rounded-lg !border-0"
+      >
         {/* Amount input with slider */}
         <AmountSlider
           amount={amount}
@@ -511,6 +514,9 @@ export function DepositForm({
           }}
           maxPosition="right"
           onMaxClick={onMaxClick}
+          // Figma 10060:44801: the Max pill carries the contrast fill in both
+          // themes so it reads as a button, not as text.
+          maxButtonClassName="bg-background-contrast dark:bg-background-contrast"
           inputClassName="h-10 w-auto rounded-lg bg-background-contrast px-4 text-lg md:text-xl leading-[1.6] tracking-0.15 [field-sizing:content] focus:ring-1 focus:ring-accent-primary"
         />
         <div

@@ -96,7 +96,9 @@ test("completes five steps and keeps the spotlight aligned on scroll and resize"
       const before = await targetLocator.boundingBox();
       const card = page.getByTestId("liquidation-tour-card");
       const cardBefore = await card.boundingBox();
-      await page.evaluate(() => window.scrollBy(0, -60));
+      // Scroll down: when the target already fits, the tour leaves the page
+      // at the top and an upward scroll would not move anything.
+      await page.evaluate(() => window.scrollBy(0, 60));
       await expect
         .poll(async () => (await targetLocator.boundingBox())?.y)
         .not.toBe(before?.y);

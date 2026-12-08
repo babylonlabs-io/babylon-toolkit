@@ -4,11 +4,11 @@
  * Entry / landing screen rendered when no wallet is connected. Left column:
  * stat chips, product pitch, the live base-APR row under a "Current Base
  * Borrowing Rates" heading, and the Connect CTA. Right column: one unbordered panel of
- * feature rows; only one row expands, with single-open accordion behavior.
+ * always-open feature rows split by dividers (Figma 13184:112405).
  */
 
 import { Avatar, Hint } from "@babylonlabs-io/core-ui";
-import { Fragment, useMemo, useState } from "react";
+import { Fragment, useMemo } from "react";
 
 import { BPS_SCALE } from "@/applications/aave/constants";
 import { useVaultSplitParams } from "@/applications/aave/hooks";
@@ -152,7 +152,6 @@ export function DisconnectedOverview({
   const borrowAprs = useLandingBorrowAprs();
   const { params: splitParams } = useVaultSplitParams();
   const { prices, metadata } = usePrices();
-  const [expandedTitle, setExpandedTitle] = useState<string | null>(null);
 
   const usableBtcPriceUsd = usablePriceUsd(prices, metadata, "BTC");
 
@@ -213,13 +212,11 @@ export function DisconnectedOverview({
         icon: <SelfCustodialIcon />,
         title: features.selfCustodial.title,
         body: features.selfCustodial.body,
-        expandable: true,
       },
       {
         icon: <PartialLiquidationIcon />,
         title: features.partialLiquidation.title,
         body: features.partialLiquidation.body,
-        expandable: true,
       },
     ];
   }, []);
@@ -272,25 +269,13 @@ export function DisconnectedOverview({
         </div>
       </div>
 
-      <div className="mt-10 w-full max-w-[420px] overflow-hidden rounded-lg bg-background-secondary md:col-start-2 md:row-start-2 md:mt-[26.67px] md:justify-self-end">
+      <div className="mt-10 w-full max-w-[420px] divide-y divide-secondary-strokeLight overflow-hidden rounded-lg md:col-start-2 md:row-start-2 md:mt-[26.67px] md:justify-self-end">
         {featureCards.map((card) => (
           <FeatureCard
             key={card.title}
             icon={card.icon}
             title={card.title}
             body={card.body}
-            expandable={card.expandable}
-            expanded={
-              card.expandable ? expandedTitle === card.title : undefined
-            }
-            onToggle={
-              card.expandable
-                ? () =>
-                    setExpandedTitle((current) =>
-                      current === card.title ? null : card.title,
-                    )
-                : undefined
-            }
           />
         ))}
       </div>
