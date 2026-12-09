@@ -754,7 +754,7 @@ Defined in: [packages/babylon-ts-sdk/src/tbv/core/primitives/psbt/payout.ts](htt
 
 On-chain registered depositor payout scriptPubKey (hex, 0x optional).
 Expected outs[0].script for VP- and depositor-claimer roles; unused for
-VK-claimer (its outs[0].script is derived from `claimerBtcPubkey`).
+VK-claimer (its outs[0].script comes from `vkClaimerPayoutScriptPubKeys`).
 
 ##### commissionBps
 
@@ -824,11 +824,6 @@ Every VK claimer must be present: a claimer missing from the map is an
 error rather than a cue to derive BIP-86, because a gap means resolution
 was incomplete and we do not know what that keeper registered.
 
-Each entry accepts either that registered script or the BIP-86 default of
-the same bonded key, so graphs built before btc-vault#2440 remain signable
-— see acceptedPayoutScriptHexes for why that is required and when
-it can be dropped.
-
 ##### vpCommissionScriptPubKey
 
 ```ts
@@ -839,8 +834,7 @@ Defined in: [packages/babylon-ts-sdk/src/tbv/core/primitives/psbt/payout.ts](htt
 
 RFC-006. Expected `outs[1].script` for the VP-claimer commission output,
 from `BTCVaultRegistry.getPayoutScriptAtEpoch` at the vault's frozen
-`vpKeyEpoch`. The BIP-86 default of the bonded VP key is accepted alongside
-it — see acceptedPayoutScriptHexes.
+`vpKeyEpoch`.
 
 ***
 
@@ -3346,9 +3340,9 @@ Derive the BIP-86 P2TR scriptPubKey (`0x`-prefixed hex) from an x-only
 public key.
 
 Matches Rust `Bip86KeyConnector::generate_taproot_script_pubkey`: a
-keypath-only P2TR output with no script tree. Used to compute the expected
-payout address for vault keeper claimers, whose payout goes to their own
-BIP-86 address rather than the depositor's registered payout address.
+keypath-only P2TR output with no script tree. Used wherever the protocol
+pays a key's own BIP-86 address, such as the depositor's refund destination
+and a challenger's anchor output.
 
 Network-agnostic: P2TR scriptPubKey bytes are `OP_1 <32-byte tweaked-key>`
 regardless of network.

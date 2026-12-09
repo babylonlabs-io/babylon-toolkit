@@ -327,12 +327,6 @@ export const BTCVaultRegistryABI = [
   // migration default for pre-RFC-006 rows and is not reachable from
   // registration. An operator whose registered script happens to equal
   // bip86(key) is a coincidence of what it chose to register, not a fallback.
-  //
-  // This is why depositor payout validation must accept the legacy BIP-86 form
-  // alongside the registered one: a payout graph is built once at BaBe Setup
-  // and never rebuilt, so a vault whose graph predates its network's
-  // btc-vault#2440 upgrade pays BIP-86 for the rest of its life. See
-  // `acceptedPayoutScriptHexes` in `primitives/psbt/payout.ts`.
   {
     type: "function",
     name: "getCurrentOperationBtcKey",

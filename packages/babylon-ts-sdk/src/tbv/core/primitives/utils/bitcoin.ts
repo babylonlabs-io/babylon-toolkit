@@ -375,9 +375,9 @@ export function getSortedXOnlyPubkeys(pubkeys: string[]): string[] {
  * public key.
  *
  * Matches Rust `Bip86KeyConnector::generate_taproot_script_pubkey`: a
- * keypath-only P2TR output with no script tree. Used to compute the expected
- * payout address for vault keeper claimers, whose payout goes to their own
- * BIP-86 address rather than the depositor's registered payout address.
+ * keypath-only P2TR output with no script tree. Used wherever the protocol
+ * pays a key's own BIP-86 address, such as the depositor's refund destination
+ * and a challenger's anchor output.
  *
  * Network-agnostic: P2TR scriptPubKey bytes are `OP_1 <32-byte tweaked-key>`
  * regardless of network.

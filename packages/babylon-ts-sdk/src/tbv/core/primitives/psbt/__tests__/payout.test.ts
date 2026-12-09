@@ -1260,8 +1260,8 @@ describe("buildPayoutPsbt — per-role output validation", () => {
   });
 
   it("vk-claimer: pays the registered payout script instead of bip86(vk)", async () => {
-    // The RFC-006 case that breaks the legacy path: a keeper whose payouts go
-    // to cold custody, not to the BIP-86 address of its operation key.
+    // RFC-006: a keeper whose payouts go to cold custody, not to the BIP-86
+    // address of its operation key.
     const peginTxHex = createTestPeginTransaction();
     const assertTxHex = await createTestAssertTransaction({
       claimerBtcPubkey: TEST_KEYS.VAULT_KEEPER_1,
@@ -1288,10 +1288,7 @@ describe("buildPayoutPsbt — per-role output validation", () => {
     ).resolves.toBeDefined();
   });
 
-  it("vk-claimer: accepts bip86(vk) when a different script is registered", async () => {
-    // Legacy graph: built before btc-vault#2440, so the daemon derived the
-    // keeper destination locally. Graphs are never rebuilt, so rejecting this
-    // would strand the vault permanently.
+  it("vk-claimer: rejects bip86(vk) when a different script is registered", async () => {
     const peginTxHex = createTestPeginTransaction();
     const assertTxHex = await createTestAssertTransaction({
       claimerBtcPubkey: TEST_KEYS.VAULT_KEEPER_1,
@@ -1302,32 +1299,6 @@ describe("buildPayoutPsbt — per-role output validation", () => {
     );
     const payoutTxHex = buildPayoutTxWithOutputs(peginTxHex, assertTxHex, [
       { script: bip86Script, value: 144_454 },
-      { script: createDummyP2WPKH("c"), value: PAYOUT_ANCHOR_DUST_SATS },
-    ]);
-
-    const result = await buildPayoutPsbt(
-      baseParams({
-        payoutTxHex,
-        peginTxHex,
-        assertTxHex,
-        claimerBtcPubkey: TEST_KEYS.VAULT_KEEPER_1,
-        vkClaimerPayoutScriptPubKeys: {
-          [TEST_KEYS.VAULT_KEEPER_1.toLowerCase()]:
-            createDummyP2WPKH("d").toString("hex"),
-        },
-      }),
-    );
-
-    expect(result.psbtHex).toBeTruthy();
-  });
-
-  it("vk-claimer: rejects a script that is neither registered nor bip86(vk)", async () => {
-    // Dual-accept widens the accepted set to exactly two operator-controlled
-    // destinations. A third script is still a diversion.
-    const peginTxHex = createTestPeginTransaction();
-    const assertTxHex = await createTestAssertTransaction();
-    const payoutTxHex = buildPayoutTxWithOutputs(peginTxHex, assertTxHex, [
-      { script: createDummyP2WPKH("f"), value: 144_454 },
       { script: createDummyP2WPKH("c"), value: PAYOUT_ANCHOR_DUST_SATS },
     ]);
 
@@ -1421,12 +1392,16 @@ describe("buildPayoutPsbt — per-role output validation", () => {
     ).resolves.toBeDefined();
   });
 
-  it("vp-claimer: rejects a substituted commission destination", async () => {
+  it("vp-claimer: rejects a bip86(vp) commission when a different script is registered", async () => {
     const peginTxHex = createTestPeginTransaction();
     const assertTxHex = await createTestAssertTransaction();
+    const bip86VpScript = Buffer.from(
+      deriveBip86ScriptPubKeyHex(TEST_KEYS.VAULT_PROVIDER).replace(/^0x/, ""),
+      "hex",
+    );
     const payoutTxHex = buildPayoutTxWithOutputs(peginTxHex, assertTxHex, [
       { script: createDummyP2WPKH("a"), value: 144_454 },
-      { script: createDummyP2WPKH("f"), value: 100 },
+      { script: bip86VpScript, value: 100 },
       { script: createDummyP2WPKH("c"), value: PAYOUT_ANCHOR_DUST_SATS },
     ]);
 
@@ -1443,35 +1418,6 @@ describe("buildPayoutPsbt — per-role output validation", () => {
     ).rejects.toThrow(
       /output 1 does not pay the vault provider's commission scriptPubKey/,
     );
-  });
-
-  it("vp-claimer: accepts a bip86(vp) commission when a custom script is registered", async () => {
-    // Legacy graph: built before btc-vault#2440, so the daemon derived the
-    // commission destination locally. Graphs are never rebuilt, so rejecting
-    // this would strand the vault permanently.
-    const peginTxHex = createTestPeginTransaction();
-    const assertTxHex = await createTestAssertTransaction();
-    const bip86VpScript = Buffer.from(
-      deriveBip86ScriptPubKeyHex(TEST_KEYS.VAULT_PROVIDER).replace(/^0x/, ""),
-      "hex",
-    );
-    const payoutTxHex = buildPayoutTxWithOutputs(peginTxHex, assertTxHex, [
-      { script: createDummyP2WPKH("a"), value: 144_454 },
-      { script: bip86VpScript, value: 100 },
-      { script: createDummyP2WPKH("c"), value: PAYOUT_ANCHOR_DUST_SATS },
-    ]);
-
-    const result = await buildPayoutPsbt(
-      baseParams({
-        payoutTxHex,
-        peginTxHex,
-        assertTxHex,
-        claimerBtcPubkey: TEST_KEYS.VAULT_PROVIDER,
-        vpCommissionScriptPubKey: createDummyP2WPKH("e").toString("hex"),
-      }),
-    );
-
-    expect(result.psbtHex).toBeTruthy();
   });
 
   it("vp-claimer: still enforces the commission value cap when the script matches", async () => {
