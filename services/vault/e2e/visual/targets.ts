@@ -195,6 +195,12 @@ export const DEPOSIT_PROGRESS_STOPS = {
 } as const;
 
 /**
+ * The resumed payout start card (`ResumeSignContent` with `autoStart={false}`).
+ * See `resumePayoutStart.visual.spec.ts`.
+ */
+export const RESUME_PAYOUT_START_STOP = "deposit-resume-payout-start";
+
+/**
  * An Active Loans row, from the god-mode gallery's demo loan. The route capture
  * photographs /loans disconnected and the recorded depositor holds no position,
  * so no wallet reaches a row. See `activeLoan.visual.spec.ts`.
