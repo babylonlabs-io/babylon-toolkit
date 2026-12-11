@@ -34,6 +34,11 @@ jest.mock("@/ui/common/context/wallet/BTCWalletProvider", () => ({
   useBTCWallet: () => mockUseBTCWallet(),
 }));
 
+const mockUseIsLedgerExitOnly = jest.fn();
+jest.mock("@/ui/common/hooks/useIsLedgerExitOnly", () => ({
+  useIsLedgerExitOnly: () => mockUseIsLedgerExitOnly(),
+}));
+
 // Mock useLocalStorage and useDebounceValue
 const mockSetCancelModalShown = jest.fn();
 jest.mock("usehooks-ts", () => ({
@@ -127,6 +132,28 @@ describe("StakingState", () => {
     mockUseBTCWallet.mockReturnValue({
       publicKeyNoCoord: "mock-public-key",
     });
+
+    mockUseIsLedgerExitOnly.mockReturnValue(false);
+  });
+
+  it("disables staking with the Ledger notice when a Ledger is connected", () => {
+    mockUseIsLedgerExitOnly.mockReturnValue(true);
+
+    const { result } = renderHook(() => useStakingState(), {
+      wrapper: TestWrapper,
+    });
+
+    expect(result.current.disabled?.title).toBe(
+      "Staking Unavailable With Ledger",
+    );
+  });
+
+  it("leaves staking enabled when a non-Ledger wallet is connected", () => {
+    const { result } = renderHook(() => useStakingState(), {
+      wrapper: TestWrapper,
+    });
+
+    expect(result.current.disabled).toBeUndefined();
   });
 
   it("should provide staking state values", () => {
