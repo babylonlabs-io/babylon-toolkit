@@ -25,7 +25,7 @@ concurrency:
 
 jobs:
   build_and_release:
-    runs-on: ubuntu-24.04
+    runs-on: { group: static-egress-public, labels: [ubuntu-24.04-2core-static-public] }
     # Slowest recent successful run: 11 min. Generous so a slow registry never
     # times out a publish half-way.
     timeout-minutes: 45
