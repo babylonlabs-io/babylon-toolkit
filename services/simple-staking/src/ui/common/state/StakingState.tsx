@@ -25,6 +25,7 @@ import { useBTCWallet } from "@/ui/common/context/wallet/BTCWalletProvider";
 import { useNetworkFees } from "@/ui/common/hooks/client/api/useNetworkFees";
 import { useEventBus } from "@/ui/common/hooks/useEventBus";
 import { useHealthCheck } from "@/ui/common/hooks/useHealthCheck";
+import { useIsLedgerExitOnly } from "@/ui/common/hooks/useIsLedgerExitOnly";
 import { useAppState } from "@/ui/common/state";
 import type { DelegationV2 } from "@/ui/common/types/delegationsV2";
 import { satoshiToBtc } from "@/ui/common/utils/btc";
@@ -182,6 +183,7 @@ export function StakingState({ children }: PropsWithChildren) {
   const { stakableBtcBalance, loading: isBalanceLoading } = useBalanceState();
 
   const { publicKeyNoCoord, failedBtcAddressRiskAssessment } = useBTCWallet();
+  const isLedgerExitOnly = useIsLedgerExitOnly();
 
   const loading =
     isStateLoading || isCheckLoading || isFeeLoading || isBalanceLoading;
@@ -263,9 +265,18 @@ export function StakingState({ children }: PropsWithChildren) {
       };
     }
 
+    // A connected Ledger may only unbond and withdraw
+    if (isLedgerExitOnly) {
+      return {
+        title: "Staking Unavailable With Ledger",
+        message:
+          "New stakes, stake extensions and Phase-1 registrations are paused for Ledger. You can still unbond and withdraw. Update the Babylon BTC Staking app on your Ledger to the latest version before signing.",
+      };
+    }
+
     // If the staking is not disabled, return undefined
     return undefined;
-  }, [failedBtcAddressRiskAssessment, isGeoBlocked]);
+  }, [failedBtcAddressRiskAssessment, isGeoBlocked, isLedgerExitOnly]);
 
   const validationSchema = useMemo(
     () =>

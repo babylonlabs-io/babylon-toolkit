@@ -12,7 +12,8 @@ export const getActionButton = (
   delegation: DelegationWithFP,
   onAction: (action: ActionType, delegation: DelegationWithFP) => void,
   isStakingManagerReady: boolean,
-  isBroadcastedExpansion?: boolean,
+  isBroadcastedExpansion: boolean,
+  isNewStakeBlocked: boolean,
 ): ActivityCardActionButton | undefined => {
   const { state, fp } = delegation;
 
@@ -127,9 +128,11 @@ export const getActionButton = (
   if (!actionConfig) return undefined;
 
   // Don't show "Stake" button for broadcasted VERIFIED expansions
-  // since they're already broadcasted to Bitcoin
+  // since they're already broadcasted to Bitcoin, nor when the connected
+  // wallet may not open new stakes: the button signs and broadcasts a new
+  // staking transaction
   if (
-    isBroadcastedExpansion &&
+    (isBroadcastedExpansion || isNewStakeBlocked) &&
     actionConfig.action === ACTIONS.STAKE &&
     state === DelegationV2StakingState.VERIFIED
   ) {

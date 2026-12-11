@@ -1,5 +1,8 @@
 import { BabylonBtcStakingManager } from "@babylonlabs-io/btc-staking-ts";
-import { useWalletConnect } from "@babylonlabs-io/wallet-connector";
+import {
+  useChainConnector,
+  useWalletConnect,
+} from "@babylonlabs-io/wallet-connector";
 import { useCallback, useLayoutEffect, useMemo } from "react";
 
 import { getNetworkConfigBBN } from "@/ui/common/config/network/bbn";
@@ -11,6 +14,10 @@ import { useEventBus } from "@/ui/common/hooks/useEventBus";
 import { useLogger } from "@/ui/common/hooks/useLogger";
 import { useAppState } from "@/ui/common/state";
 import { getTxHex } from "@/ui/common/utils/mempool_api";
+import {
+  isLedgerBtcWallet,
+  withLedgerExitOnlySigning,
+} from "@/ui/common/utils/wallet/ledgerExitOnly";
 
 export const useStakingManagerService = () => {
   const { connected: confirmed } = useWalletConnect();
@@ -30,6 +37,7 @@ export const useStakingManagerService = () => {
   const eventBus = useEventBus();
 
   const { connected: cosmosConnected } = useCosmosWallet();
+  const btcConnector = useChainConnector("BTC");
   const {
     network: btcNetwork,
     connected: btcConnected,
@@ -80,11 +88,16 @@ export const useStakingManagerService = () => {
       return null;
     }
 
-    const btcProvider = {
+    const walletSigner = {
       signPsbt,
       signMessage,
       getTransactionHex: getTxHex,
     };
+    // Every BTC signature in the app goes through this manager, so the Ledger
+    // exit-only rule is enforced here regardless of which screen asked.
+    const btcProvider = isLedgerBtcWallet(btcConnector?.connectedWallet?.id)
+      ? withLedgerExitOnlySigning(walletSigner)
+      : walletSigner;
 
     const bbnProvider = {
       signTransaction: signBbnTx,
@@ -110,6 +123,7 @@ export const useStakingManagerService = () => {
     logger,
     cosmosConnected,
     btcConnected,
+    btcConnector,
     eventBus,
     signPsbt,
     signMessage,

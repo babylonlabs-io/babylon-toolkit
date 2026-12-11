@@ -36,6 +36,7 @@ jest.mock("@babylonlabs-io/btc-staking-ts", () => ({
 
 jest.mock("@babylonlabs-io/wallet-connector", () => ({
   useWalletConnect: jest.fn(),
+  useChainConnector: jest.fn(),
 }));
 jest.mock("@/ui/common/hooks/client/rpc/mutation/useBbnTransaction", () => ({
   useBbnTransaction: () => ({ signBbnTx: jest.fn() }),
