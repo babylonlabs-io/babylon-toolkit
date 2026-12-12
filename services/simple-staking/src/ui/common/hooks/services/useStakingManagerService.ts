@@ -1,4 +1,5 @@
 import { BabylonBtcStakingManager } from "@babylonlabs-io/btc-staking-ts";
+import { useChainConnector } from "@babylonlabs-io/wallet-connector";
 import { useCallback, useMemo } from "react";
 
 import { getNetworkConfigBBN } from "@/ui/common/config/network/bbn";
@@ -10,6 +11,10 @@ import { useEventBus } from "@/ui/common/hooks/useEventBus";
 import { useLogger } from "@/ui/common/hooks/useLogger";
 import { useAppState } from "@/ui/common/state";
 import { getTxHex } from "@/ui/common/utils/mempool_api";
+import {
+  isLedgerBtcWallet,
+  withLedgerExitOnlySigning,
+} from "@/ui/common/utils/wallet/ledgerExitOnly";
 
 export const useStakingManagerService = () => {
   const { networkInfo } = useAppState();
@@ -21,6 +26,7 @@ export const useStakingManagerService = () => {
   const eventBus = useEventBus();
 
   const { connected: cosmosConnected } = useCosmosWallet();
+  const btcConnector = useChainConnector("BTC");
   const {
     network: btcNetwork,
     connected: btcConnected,
@@ -44,7 +50,12 @@ export const useStakingManagerService = () => {
 
   const { chainId } = getNetworkConfigBBN();
 
+  // The BTC provider stored by BTCWalletProvider can outlive its connector: a
+  // route change rebuilds the connectors and reconnects, and a failed
+  // reconnect leaves the old provider in place. Without a connected wallet on
+  // the connector we cannot tell whether that provider is a Ledger.
   const isLoading =
+    !btcConnector?.connectedWallet ||
     !btcNetwork ||
     !cosmosConnected ||
     !btcConnected ||
@@ -55,8 +66,13 @@ export const useStakingManagerService = () => {
     versionedParams.length === 0;
 
   const createBtcStakingManager = useCallback(() => {
-    if (isLoading) {
+    // Read when the manager is built, not at render: the Ledger decision below
+    // must see the same wallet this check does.
+    const btcWallet = btcConnector?.connectedWallet;
+
+    if (isLoading || !btcWallet) {
       logger.info("createBtcStakingManager", {
+        btcWallet: Boolean(btcWallet),
         cosmosConnected,
         btcConnected,
         btcNetwork: Boolean(btcNetwork),
@@ -69,11 +85,16 @@ export const useStakingManagerService = () => {
       return null;
     }
 
-    const btcProvider = {
+    const walletSigner = {
       signPsbt,
       signMessage,
       getTransactionHex: getTxHex,
     };
+    // Every BTC signature in the app goes through this manager, so the Ledger
+    // exit-only rule is enforced here regardless of which screen asked.
+    const btcProvider = isLedgerBtcWallet(btcWallet.id)
+      ? withLedgerExitOnlySigning(walletSigner)
+      : walletSigner;
 
     const bbnProvider = {
       signTransaction: signBbnTx,
@@ -100,6 +121,7 @@ export const useStakingManagerService = () => {
     logger,
     cosmosConnected,
     btcConnected,
+    btcConnector,
     eventBus,
     signPsbt,
     signMessage,
