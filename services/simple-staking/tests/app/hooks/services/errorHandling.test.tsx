@@ -49,11 +49,6 @@ jest.mock("@/ui/common/hooks/services/useTransactionService");
 jest.mock("@/ui/common/hooks/client/rpc/mutation/useBbnTransaction");
 jest.mock("@/ui/common/state/DelegationV2State");
 jest.mock("@/ui/common/state/StakingState");
-// The StakingState automock loads the real module; stub its Ledger hook so the
-// wallet-connector bundle is not loaded.
-jest.mock("@/ui/common/hooks/useIsLedgerExitOnly", () => ({
-  useIsLedgerExitOnly: jest.fn(),
-}));
 jest.mock("@/ui/common/utils", () => ({
   retry: jest.fn(),
   btcToSatoshi: (value: number) => value * 100000000, // Mock satoshi conversion

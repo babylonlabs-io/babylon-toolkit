@@ -1,3 +1,9 @@
+/**
+ * @jest-environment jsdom
+ *
+ * A .ts file, not .tsx: on this release line jest.config.js runs only the
+ * node project's *.test.ts files, and renderHook needs the DOM set here.
+ */
 import { useChainConnector } from "@babylonlabs-io/wallet-connector";
 import { renderHook } from "@testing-library/react";
 
