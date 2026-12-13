@@ -9,6 +9,7 @@ import { useBTCWallet } from "@/ui/common/context/wallet/BTCWalletProvider";
 import { ActionType } from "@/ui/common/hooks/services/useDelegationService";
 import { useExpansionVisibilityService } from "@/ui/common/hooks/services/useExpansionVisibilityService";
 import { useNetworkInfo } from "@/ui/common/hooks/client/api/useNetworkInfo";
+import { useIsLedgerExitOnly } from "@/ui/common/hooks/useIsLedgerExitOnly";
 import {
   DelegationV2,
   DelegationWithFP,
@@ -43,6 +44,7 @@ export function useActivityCardTransformation(
   const { isBroadcastedExpansion } =
     useExpansionVisibilityService(publicKeyNoCoord);
   const { data: networkInfo } = useNetworkInfo();
+  const isLedgerExitOnly = useIsLedgerExitOnly();
 
   return useMemo(() => {
     return delegations.map((delegation) => {
@@ -89,6 +91,7 @@ export function useActivityCardTransformation(
         openConfirmationModal,
         isStakingManagerReady,
         isBroadcasted,
+        isLedgerExitOnly,
       );
 
       return {
@@ -103,5 +106,6 @@ export function useActivityCardTransformation(
     isStakingManagerReady,
     isBroadcastedExpansion,
     networkInfo,
+    isLedgerExitOnly,
   ]);
 }

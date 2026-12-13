@@ -16,7 +16,8 @@ export default {
   /**
    * ENABLE_LEDGER feature flag
    *
-   * Purpose: Enables ledger support
+   * Purpose: Shows Ledger in the wallet list. A connected Ledger can only
+   *          unbond and withdraw (see utils/wallet/ledgerExitOnly.ts)
    * Why needed: To gradually roll out ledger support
    * ETA for removal: TBD - Will be removed once ledger support is fully released
    */

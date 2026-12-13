@@ -2,13 +2,20 @@ import Transport from "@ledgerhq/hw-transport";
 import TransportWebHID from "@ledgerhq/hw-transport-webhid";
 import TransportWebUSB from "@ledgerhq/hw-transport-webusb";
 import { Transaction } from "@scure/btc-signer";
-import { Buffer } from "buffer";
 import AppClient, { DefaultWalletPolicy, signMessage, signPsbt } from "@tomo-inc/ledger-bitcoin-babylon";
+import { Buffer } from "buffer";
 
 import type { BTCConfig, InscriptionIdentifier, SignPsbtOptions } from "@/core/types";
 import { IBTCProvider, Network } from "@/core/types";
 import { getPublicKeyFromXpub, toNetwork } from "@/core/utils/wallet";
+import { ERROR_CODES, WalletError } from "@/error";
 
+import {
+  BABYLON_APP_NAME_MAINNET,
+  BABYLON_APP_NAME_TESTNET,
+  checkBabylonApp,
+  MIN_BABYLON_APP_VERSION_LABEL,
+} from "./appVersion";
 import logo from "./logo.svg";
 import { getPolicyForTransaction } from "./policy";
 
@@ -98,8 +105,35 @@ export class LedgerProvider implements IBTCProvider {
     return { address, publicKeyHex: publicKeyBuffer.toString("hex") };
   }
 
+  // Refuses any app other than this network's Babylon app, and any Babylon app
+  // older than the first release with the signing-nonce fix.
+  private async assertSupportedApp(app: AppClient): Promise<void> {
+    const expectedName = this.config.network === Network.MAINNET ? BABYLON_APP_NAME_MAINNET : BABYLON_APP_NAME_TESTNET;
+    const openApp = await app.getAppAndVersion();
+
+    switch (checkBabylonApp(openApp, expectedName)) {
+      case "wrong-app":
+        throw new WalletError({
+          code: ERROR_CODES.CONNECTION_FAILED,
+          message: `Open the ${expectedName} app on your Ledger, then connect again.`,
+          wallet: WALLET_PROVIDER_NAME,
+        });
+      case "outdated":
+        throw new WalletError({
+          code: ERROR_CODES.INCOMPATIBLE_WALLET_VERSION,
+          message: `Your Ledger has version ${openApp.version} of the ${expectedName} app. Update it to ${MIN_BABYLON_APP_VERSION_LABEL} or later in Ledger Live, then connect again.`,
+          wallet: WALLET_PROVIDER_NAME,
+          version: openApp.version,
+        });
+      case "supported":
+        return;
+    }
+  }
+
   connectWallet = async (): Promise<void> => {
     const app = await this.createAppClient();
+
+    await this.assertSupportedApp(app);
 
     // Get the master key fingerprint
     const fpr = await app.getMasterFingerprint();

@@ -1,6 +1,9 @@
 version: v1
 plugins:
-  - plugin: buf.build/community/stephenh-ts-proto
+  # Pinned: the build regenerates src/generated, so an unpinned plugin ships
+  # whatever version BSR has newest. v2.23.8 reproduces the Babylon chunk that
+  # simple-staking v1.5.21 serves on mainnet byte for byte.
+  - plugin: buf.build/community/stephenh-ts-proto:v2.23.8
     out: src/generated
     opt:
       - esModuleInterop=true
