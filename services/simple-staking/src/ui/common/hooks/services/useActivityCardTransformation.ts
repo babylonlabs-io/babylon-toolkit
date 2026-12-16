@@ -5,6 +5,7 @@ import {
   ActivityCardTransformOptions,
   transformDelegationToActivityCard,
 } from "@/ui/common/components/ActivityCard/utils/activityCardTransformers";
+import { STAKING_DISABLED } from "@/ui/common/constants";
 import { useBTCWallet } from "@/ui/common/context/wallet/BTCWalletProvider";
 import { ActionType } from "@/ui/common/hooks/services/useDelegationService";
 import { useExpansionVisibilityService } from "@/ui/common/hooks/services/useExpansionVisibilityService";
@@ -91,7 +92,7 @@ export function useActivityCardTransformation(
         openConfirmationModal,
         isStakingManagerReady,
         isBroadcasted,
-        isLedgerExitOnly,
+        STAKING_DISABLED || isLedgerExitOnly,
       );
 
       return {

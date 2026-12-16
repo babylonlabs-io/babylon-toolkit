@@ -10,6 +10,7 @@ import { AiOutlineMinus, AiOutlinePlus } from "react-icons/ai";
 import iconHistory from "@/ui/common/assets/expansion-history.svg";
 import iconRenew from "@/ui/common/assets/expansion-renew.svg";
 import iconVerified from "@/ui/common/assets/expansion-verified.svg";
+import { STAKING_DISABLED } from "@/ui/common/constants";
 import { useExpansionHistoryService } from "@/ui/common/hooks/services/useExpansionHistoryService";
 import { useVerifiedStakingExpansionService } from "@/ui/common/hooks/services/useVerifiedStakingExpansionService";
 import { useIsLedgerExitOnly } from "@/ui/common/hooks/useIsLedgerExitOnly";
@@ -45,9 +46,9 @@ export function StakeExpansionSection({
     hasVerifiedTimelockRenewal,
   } = useVerifiedStakingExpansionService();
   const { isLoading: isUTXOsLoading } = useAppState();
-  // A Ledger may not sign a stake extension, but Extension History only reads
-  // data, so only the two buttons that lead to signing are disabled.
+  // Extension History only reads data and stays available for exit-only wallets.
   const isLedgerExitOnly = useIsLedgerExitOnly();
+  const isExtensionBlocked = STAKING_DISABLED || isLedgerExitOnly;
 
   /**
    * Handle renew staking term button click.
@@ -123,7 +124,7 @@ export function StakeExpansionSection({
         isUTXOsLoading ||
         isPendingExpansion ||
         hasVerifiedRenewal ||
-        isLedgerExitOnly
+        isExtensionBlocked
       }
       hideArrow={hasVerifiedRenewal}
     />
@@ -152,9 +153,7 @@ export function StakeExpansionSection({
         </AccordionSummary>
         <AccordionDetails className="space-y-3 px-4 pb-4">
           <div className="flex w-full flex-col gap-4">
-            {/* The hint points to Verified Stake Extension, which a Ledger
-                cannot use, so a Ledger gets no hint. */}
-            {hasVerifiedRenewal && !isLedgerExitOnly ? (
+            {hasVerifiedRenewal && !isExtensionBlocked ? (
               <Hint
                 tooltip="A timelock renewal is already verified. Please check 'Verified Stake Extension' to complete it."
                 placement="top"
@@ -187,7 +186,7 @@ export function StakeExpansionSection({
                   !delegationVerifiedExpansionInfo.hasVerifiedExpansions ||
                   processing ||
                   isUTXOsLoading ||
-                  isLedgerExitOnly
+                  isExtensionBlocked
                 }
               />
             )}

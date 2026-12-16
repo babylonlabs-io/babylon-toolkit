@@ -12,6 +12,7 @@ import { useChainConnector } from "@babylonlabs-io/wallet-connector";
 import { renderHook } from "@testing-library/react";
 import { networks } from "bitcoinjs-lib";
 
+import * as constants from "@/ui/common/constants";
 import { useBTCWallet } from "@/ui/common/context/wallet/BTCWalletProvider";
 import { ClientError } from "@/ui/common/errors";
 import { useStakingManagerService } from "@/ui/common/hooks/services/useStakingManagerService";
@@ -50,10 +51,11 @@ jest.mock("@/ui/common/config/network/bbn", () => ({
 }));
 jest.mock("@/ui/common/utils/mempool_api", () => ({ getTxHex: jest.fn() }));
 
-const stakingRequest = {
-  contracts: [],
-  action: { name: "sign-btc-staking-transaction" },
-} as unknown as Parameters<BtcProvider["signPsbt"]>[1];
+const signingRequest = (name: string) =>
+  ({ contracts: [], action: { name } }) as unknown as Parameters<
+    BtcProvider["signPsbt"]
+  >[1];
+const stakingRequest = signingRequest("sign-btc-staking-transaction");
 
 const signPsbt = jest.fn(async () => "signed-psbt-hex");
 
@@ -65,6 +67,7 @@ const providerGivenToManager = (): BtcProvider => {
 
 beforeEach(() => {
   jest.clearAllMocks();
+  jest.replaceProperty(constants, "STAKING_DISABLED", false);
   (useBTCWallet as jest.Mock).mockReturnValue({
     network: networks.testnet,
     connected: true,
@@ -73,7 +76,33 @@ beforeEach(() => {
   });
 });
 
+afterEach(() => {
+  jest.restoreAllMocks();
+});
+
 describe("useStakingManagerService", () => {
+  it.each(["unisat", "ledger_btc"])(
+    "allows only exits for %s after the sunset",
+    async (id) => {
+      jest.replaceProperty(constants, "STAKING_DISABLED", true);
+      (useChainConnector as jest.Mock).mockReturnValue({
+        connectedWallet: { id },
+      });
+      const provider = providerGivenToManager();
+
+      await expect(
+        provider.signPsbt("psbt-hex", stakingRequest),
+      ).rejects.toThrow("New BTC staking has ended");
+      expect(signPsbt).not.toHaveBeenCalled();
+      await expect(
+        provider.signPsbt(
+          "psbt-hex",
+          signingRequest("sign-btc-unbonding-transaction"),
+        ),
+      ).resolves.toBe("signed-psbt-hex");
+    },
+  );
+
   it("refuses to sign a staking transaction with a connected Ledger without prompting the device", async () => {
     (useChainConnector as jest.Mock).mockReturnValue({
       connectedWallet: { id: "ledger_btc" },

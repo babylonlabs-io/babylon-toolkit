@@ -5,6 +5,7 @@ import { Tooltip } from "react-tooltip";
 import { twJoin } from "tailwind-merge";
 
 import { getNetworkConfigBBN } from "@/ui/common/config/network/bbn";
+import { STAKING_DISABLED } from "@/ui/common/constants";
 import { useBbnQuery } from "@/ui/common/hooks/client/rpc/queries/useBbnQuery";
 import { useStakingManagerService } from "@/ui/common/hooks/services/useStakingManagerService";
 import { useFinalityProviderState } from "@/ui/common/state/FinalityProviderState";
@@ -58,7 +59,7 @@ export const DelegationActions: React.FC<DelegationActionsProps> = ({
     : "";
 
   const getDelegationTooltip = () => {
-    if (!isFpRegistered) {
+    if (!isFpRegistered && !STAKING_DISABLED) {
       return "Registration is not available as your finality provider has not yet registered to Babylon Genesis.";
     }
 

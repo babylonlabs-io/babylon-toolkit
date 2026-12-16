@@ -3,6 +3,7 @@ import { useChainConnector } from "@babylonlabs-io/wallet-connector";
 import { useCallback, useMemo } from "react";
 
 import { getNetworkConfigBBN } from "@/ui/common/config/network/bbn";
+import { STAKING_DISABLED } from "@/ui/common/constants";
 import { useBTCWallet } from "@/ui/common/context/wallet/BTCWalletProvider";
 import { useCosmosWallet } from "@/ui/common/context/wallet/CosmosWalletProvider";
 import { useBbnTransaction } from "@/ui/common/hooks/client/rpc/mutation/useBbnTransaction";
@@ -14,6 +15,7 @@ import { getTxHex } from "@/ui/common/utils/mempool_api";
 import {
   isLedgerBtcWallet,
   withLedgerExitOnlySigning,
+  withStakingSunsetSigning,
 } from "@/ui/common/utils/wallet/ledgerExitOnly";
 
 export const useStakingManagerService = () => {
@@ -90,11 +92,12 @@ export const useStakingManagerService = () => {
       signMessage,
       getTransactionHex: getTxHex,
     };
-    // Every BTC signature in the app goes through this manager, so the Ledger
-    // exit-only rule is enforced here regardless of which screen asked.
-    const btcProvider = isLedgerBtcWallet(btcWallet.id)
-      ? withLedgerExitOnlySigning(walletSigner)
-      : walletSigner;
+    // Enforce exit-only signing for every screen, including verified stakes.
+    const btcProvider = STAKING_DISABLED
+      ? withStakingSunsetSigning(walletSigner)
+      : isLedgerBtcWallet(btcWallet.id)
+        ? withLedgerExitOnlySigning(walletSigner)
+        : walletSigner;
 
     const bbnProvider = {
       signTransaction: signBbnTx,

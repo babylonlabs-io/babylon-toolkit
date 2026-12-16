@@ -4,6 +4,7 @@ import { ClientError } from "@/ui/common/errors";
 import {
   isLedgerBtcWallet,
   withLedgerExitOnlySigning,
+  withStakingSunsetSigning,
 } from "@/ui/common/utils/wallet/ledgerExitOnly";
 
 const signingRequest = (actionName: string) =>
@@ -29,6 +30,45 @@ describe("isLedgerBtcWallet", () => {
     expect(isLedgerBtcWallet("ledger_btc_vault")).toBe(false);
     expect(isLedgerBtcWallet(undefined)).toBe(false);
   });
+});
+
+describe("withStakingSunsetSigning", () => {
+  const reason = "New BTC staking has ended. You can only unbond or withdraw.";
+
+  it.each([
+    "sign-btc-staking-transaction",
+    "sign-btc-staking-expansion-transaction",
+    "sign-btc-slashing-transaction",
+    "sign-btc-unbonding-slashing-transaction",
+    undefined,
+  ])("refuses %s without prompting the wallet", async (action) => {
+    const wallet = createWallet();
+    const options = action ? signingRequest(action) : undefined;
+    await expect(
+      withStakingSunsetSigning(wallet).signPsbt("psbt-hex", options),
+    ).rejects.toThrow(reason);
+    expect(wallet.signPsbt).not.toHaveBeenCalled();
+  });
+
+  it("refuses proof of possession without prompting the wallet", async () => {
+    const wallet = createWallet();
+    await expect(
+      withStakingSunsetSigning(wallet).signMessage("proof", "bip322-simple"),
+    ).rejects.toThrow(reason);
+    expect(wallet.signMessage).not.toHaveBeenCalled();
+  });
+
+  it.each(["sign-btc-unbonding-transaction", "sign-btc-withdraw-transaction"])(
+    "passes %s to the wallet",
+    async (action) => {
+      const wallet = createWallet();
+      const options = signingRequest(action);
+      await expect(
+        withStakingSunsetSigning(wallet).signPsbt("psbt-hex", options),
+      ).resolves.toBe("signed-psbt-hex");
+      expect(wallet.signPsbt).toHaveBeenCalledWith("psbt-hex", options);
+    },
+  );
 });
 
 describe("withLedgerExitOnlySigning", () => {

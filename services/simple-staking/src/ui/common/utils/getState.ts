@@ -1,4 +1,5 @@
 import { getNetworkConfigBBN } from "@/ui/common/config/network/bbn";
+import { STAKING_DISABLED } from "@/ui/common/constants";
 import { DelegationState } from "@/ui/common/types/delegations";
 
 const { networkFullName: bbnNetworkFullName } = getNetworkConfigBBN();
@@ -7,7 +8,7 @@ const { networkFullName: bbnNetworkFullName } = getNetworkConfigBBN();
 export const getState = (state: string) => {
   switch (state) {
     case DelegationState.ACTIVE:
-      return "Pending Registration";
+      return STAKING_DISABLED ? "Active" : "Pending Registration";
     case DelegationState.UNBONDING_REQUESTED:
       return "Unbonding Requested";
     case DelegationState.UNBONDING:
@@ -41,7 +42,10 @@ export const getStateTooltip = (state: string) => {
   switch (state) {
     case DelegationState.ACTIVE:
       return "Your Finality Provider is registered on Babylon Genesis";
+    case DelegationState.PENDING:
+      return "Stake is pending confirmation on Bitcoin";
     case DelegationState.UNBONDING_REQUESTED:
+    case DelegationState.UNBONDING:
       return "Stake unbonding is in progress";
     case DelegationState.UNBONDED:
       return "Stake has been unbonded";

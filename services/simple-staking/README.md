@@ -62,7 +62,7 @@ Create a `.env` file with the following variables:
   - Default: `true`
 - `NEXT_PUBLIC_FIXED_STAKING_TERM` - Whether staking term is fixed
   - Default: `false`
-- `NEXT_PUBLIC_STAKING_DISABLED` - Disable staking on the dashboard
+- `NEXT_PUBLIC_STAKING_DISABLED` - End new BTC staking permanently. Users can only unbond and withdraw BTC stakes. Do not use it for a temporary outage.
   - Default: `false`
 - `NEXT_PUBLIC_BBN_GAS_PRICE` - Gas price for BABY transactions
   - Default: `0.002`
