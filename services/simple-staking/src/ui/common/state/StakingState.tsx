@@ -228,18 +228,18 @@ export function StakingState({ children }: PropsWithChildren) {
   }, [latestParam, mempoolFeeRates]);
 
   const isDisabled = useMemo(() => {
-    // System wide staking disabled
-    if (STAKING_DISABLED) {
-      return {
-        title: "Staking Currently Unavailable",
-        message:
-          "Staking is temporarily disabled due to network downtime. New stakes are paused until the network resumes.",
-      };
-    }
     if (isGeoBlocked) {
       return {
         title: "Unavailable In Your Region",
         message: GEO_BLOCK_MESSAGE,
+      };
+    }
+
+    if (STAKING_DISABLED) {
+      return {
+        title: "New BTC staking has ended",
+        message:
+          "You can no longer create, register, expand or renew BTC stakes. Your existing stakes stay visible, and you can still unbond and withdraw when eligible.",
       };
     }
 

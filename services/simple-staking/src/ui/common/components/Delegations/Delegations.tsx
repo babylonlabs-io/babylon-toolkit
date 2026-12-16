@@ -9,7 +9,7 @@ import { RegistrationEndModal } from "@/ui/common/components/Modals/Registration
 import { RegistrationStartModal } from "@/ui/common/components/Modals/RegistrationModal/RegistrationStartModal";
 import { SignModal } from "@/ui/common/components/Modals/SignModal/SignModal";
 import { WithdrawModal } from "@/ui/common/components/Modals/WithdrawModal";
-import { ONE_MINUTE } from "@/ui/common/constants";
+import { ONE_MINUTE, STAKING_DISABLED } from "@/ui/common/constants";
 import { useError } from "@/ui/common/context/Error/ErrorProvider";
 import { useBTCWallet } from "@/ui/common/context/wallet/BTCWalletProvider";
 import { ClientError, ERROR_CODES } from "@/ui/common/errors";
@@ -368,7 +368,7 @@ export const Delegations = () => {
       {combinedDelegationsData.length !== 0 && (
         <Card className="mb-6">
           <Heading variant="h6" className="mb-6 py-2 text-accent-primary">
-            Pending Registration
+            {STAKING_DISABLED ? "Phase-1 Stakes" : "Pending Registration"}
           </Heading>
 
           <InfiniteScroll

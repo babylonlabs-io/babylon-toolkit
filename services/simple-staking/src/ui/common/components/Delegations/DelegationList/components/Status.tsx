@@ -2,7 +2,7 @@ import { Hint } from "@babylonlabs-io/core-ui";
 import { useMemo, type JSX } from "react";
 
 import { getNetworkConfigBTC } from "@/ui/common/config/network/btc";
-import { DOCUMENTATION_LINKS } from "@/ui/common/constants";
+import { DOCUMENTATION_LINKS, STAKING_DISABLED } from "@/ui/common/constants";
 import { useAppState } from "@/ui/common/state";
 import {
   DelegationWithFP,
@@ -62,7 +62,9 @@ const STATUSES: Record<string, StatusAdapter> = {
   }),
   [State.VERIFIED]: () => ({
     label: "Verified",
-    tooltip: "Stake is verified, you can start staking",
+    tooltip: STAKING_DISABLED
+      ? "Babylon verified this request. You can no longer complete it."
+      : "Stake is verified, you can start staking",
   }),
   [State.ACTIVE]: () => ({
     label: "Active",

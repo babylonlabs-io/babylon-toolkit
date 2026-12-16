@@ -2,6 +2,8 @@ import { Form } from "@babylonlabs-io/core-ui";
 import { useCallback, useMemo } from "react";
 import { DeepPartial } from "react-hook-form";
 
+import { AuthGuard } from "@/ui/common/components/Common/AuthGuard";
+import { STAKING_DISABLED } from "@/ui/common/constants";
 import { useFormPersistenceState } from "@/ui/common/state/FormPersistenceState";
 import {
   useMultistakingState,
@@ -10,10 +12,13 @@ import {
 import { StakingStep, useStakingState } from "@/ui/common/state/StakingState";
 import FF from "@/ui/common/utils/FeatureFlagService";
 
+import { ConnectButton } from "./ConnectButton";
+import { FormAlert } from "./FormAlert";
 import { MultistakingFormContent } from "./MultistakingFormContent";
 
 export function MultistakingForm() {
-  const { stakingInfo, setFormData, goToStep } = useStakingState();
+  const { stakingInfo, setFormData, goToStep, disabled, blocked } =
+    useStakingState();
   const { validationSchema } = useMultistakingState();
   const { btcStakeDraft, setBtcStakeDraft } = useFormPersistenceState();
 
@@ -72,6 +77,15 @@ export function MultistakingForm() {
       finalityProviders: sanitizedFinalityProviders,
     });
   };
+
+  if (STAKING_DISABLED) {
+    return (
+      <>
+        <FormAlert {...disabled} />
+        <AuthGuard fallback={<ConnectButton />} geoBlocked={blocked} />
+      </>
+    );
+  }
 
   if (!stakingInfo) {
     return null;

@@ -3,7 +3,7 @@ import { FaBitcoin } from "react-icons/fa";
 
 import { DelegationActions } from "@/ui/common/components/Delegations/DelegationActions";
 import { getNetworkConfigBTC } from "@/ui/common/config/network/btc";
-import { DOCUMENTATION_LINKS } from "@/ui/common/constants";
+import { DOCUMENTATION_LINKS, STAKING_DISABLED } from "@/ui/common/constants";
 import { useFinalityProviderState } from "@/ui/common/state/FinalityProviderState";
 import {
   DelegationState as DelegationStateEnum,
@@ -104,8 +104,13 @@ const DelegationState: React.FC<{
   isFPRegistered: boolean;
 }> = ({ displayState, isSlashed, isFPRegistered }) => {
   const renderStateTooltip = () => {
-    if (!isFPRegistered) {
-      return "Your Finality Provider is not registered on Babylon Genesis. You need to wait for their registration to become eligible to register your stake to Babylon Genesis";
+    if (
+      !isFPRegistered &&
+      (!STAKING_DISABLED || displayState === DelegationStateEnum.ACTIVE)
+    ) {
+      return STAKING_DISABLED
+        ? "Phase-1 registration has ended."
+        : "Your Finality Provider is not registered on Babylon Genesis. You need to wait for their registration to become eligible to register your stake to Babylon Genesis";
     }
 
     if (isSlashed) {
