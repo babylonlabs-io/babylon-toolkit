@@ -1,6 +1,6 @@
 import type { SignPsbtOptions } from "@babylonlabs-io/btc-staking-ts";
 
-import { ClientError } from "@/ui/common/errors";
+import { ClientError, ERROR_CODES } from "@/ui/common/errors";
 import {
   isLedgerBtcWallet,
   withLedgerExitOnlySigning,
@@ -44,17 +44,45 @@ describe("withStakingSunsetSigning", () => {
   ])("refuses %s without prompting the wallet", async (action) => {
     const wallet = createWallet();
     const options = action ? signingRequest(action) : undefined;
-    await expect(
-      withStakingSunsetSigning(wallet).signPsbt("psbt-hex", options),
-    ).rejects.toThrow(reason);
+    const expected = `${reason} Refused signing request: ${action ?? "no action name"}.`;
+    const refusal = withStakingSunsetSigning(wallet).signPsbt(
+      "psbt-hex",
+      options,
+    );
+    await expect(refusal).rejects.toBeInstanceOf(ClientError);
+    await expect(refusal).rejects.toMatchObject({
+      errorCode: ERROR_CODES.WALLET_CONFIGURATION_ERROR,
+      message: expected,
+    });
+    expect(wallet.signPsbt).not.toHaveBeenCalled();
+  });
+
+  it("refuses options without an action as ClientError", async () => {
+    const wallet = createWallet();
+    const options = { contracts: [] } as unknown as SignPsbtOptions;
+    const refusal = withStakingSunsetSigning(wallet).signPsbt(
+      "psbt-hex",
+      options,
+    );
+    await expect(refusal).rejects.toBeInstanceOf(ClientError);
+    await expect(refusal).rejects.toMatchObject({
+      errorCode: ERROR_CODES.WALLET_CONFIGURATION_ERROR,
+      message: `${reason} Refused signing request: no action name.`,
+    });
     expect(wallet.signPsbt).not.toHaveBeenCalled();
   });
 
   it("refuses proof of possession without prompting the wallet", async () => {
     const wallet = createWallet();
-    await expect(
-      withStakingSunsetSigning(wallet).signMessage("proof", "bip322-simple"),
-    ).rejects.toThrow(reason);
+    const refusal = withStakingSunsetSigning(wallet).signMessage(
+      "proof",
+      "bip322-simple",
+    );
+    await expect(refusal).rejects.toBeInstanceOf(ClientError);
+    await expect(refusal).rejects.toMatchObject({
+      errorCode: ERROR_CODES.WALLET_CONFIGURATION_ERROR,
+      message: reason,
+    });
     expect(wallet.signMessage).not.toHaveBeenCalled();
   });
 
@@ -100,13 +128,17 @@ describe("withLedgerExitOnlySigning", () => {
 
   it("refuses a staking transaction request without prompting the wallet", async () => {
     const wallet = createWallet();
+    const refusal = withLedgerExitOnlySigning(wallet).signPsbt(
+      "psbt-hex",
+      signingRequest("sign-btc-staking-transaction"),
+    );
 
-    await expect(
-      withLedgerExitOnlySigning(wallet).signPsbt(
-        "psbt-hex",
-        signingRequest("sign-btc-staking-transaction"),
-      ),
-    ).rejects.toThrow(ClientError);
+    await expect(refusal).rejects.toBeInstanceOf(ClientError);
+    await expect(refusal).rejects.toMatchObject({
+      errorCode: ERROR_CODES.WALLET_CONFIGURATION_ERROR,
+      message:
+        "Ledger can only sign unbonding and withdrawal transactions. Refused signing request: sign-btc-staking-transaction.",
+    });
     expect(wallet.signPsbt).not.toHaveBeenCalled();
   });
 
@@ -148,22 +180,47 @@ describe("withLedgerExitOnlySigning", () => {
 
   it("refuses a PSBT request that names no action without prompting the wallet", async () => {
     const wallet = createWallet();
+    const refusal = withLedgerExitOnlySigning(wallet).signPsbt("psbt-hex");
 
-    await expect(
-      withLedgerExitOnlySigning(wallet).signPsbt("psbt-hex"),
-    ).rejects.toThrow(ClientError);
+    await expect(refusal).rejects.toBeInstanceOf(ClientError);
+    await expect(refusal).rejects.toMatchObject({
+      errorCode: ERROR_CODES.WALLET_CONFIGURATION_ERROR,
+      message:
+        "Ledger can only sign unbonding and withdrawal transactions. Refused signing request: no action name.",
+    });
+    expect(wallet.signPsbt).not.toHaveBeenCalled();
+  });
+
+  it("refuses a PSBT request whose options omit action without prompting the wallet", async () => {
+    const wallet = createWallet();
+    const options = { contracts: [] } as unknown as SignPsbtOptions;
+    const refusal = withLedgerExitOnlySigning(wallet).signPsbt(
+      "psbt-hex",
+      options,
+    );
+
+    await expect(refusal).rejects.toBeInstanceOf(ClientError);
+    await expect(refusal).rejects.toMatchObject({
+      errorCode: ERROR_CODES.WALLET_CONFIGURATION_ERROR,
+      message:
+        "Ledger can only sign unbonding and withdrawal transactions. Refused signing request: no action name.",
+    });
     expect(wallet.signPsbt).not.toHaveBeenCalled();
   });
 
   it("refuses to sign a proof-of-possession message without prompting the wallet", async () => {
     const wallet = createWallet();
+    const refusal = withLedgerExitOnlySigning(wallet).signMessage(
+      "proof-of-possession",
+      "bip322-simple",
+    );
 
-    await expect(
-      withLedgerExitOnlySigning(wallet).signMessage(
-        "proof-of-possession",
-        "bip322-simple",
-      ),
-    ).rejects.toThrow(ClientError);
+    await expect(refusal).rejects.toBeInstanceOf(ClientError);
+    await expect(refusal).rejects.toMatchObject({
+      errorCode: ERROR_CODES.WALLET_CONFIGURATION_ERROR,
+      message:
+        "Ledger can't sign a proof of possession: new stakes, stake extensions and Phase-1 registrations are unavailable with Ledger.",
+    });
     expect(wallet.signMessage).not.toHaveBeenCalled();
   });
 });

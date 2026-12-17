@@ -104,13 +104,8 @@ const DelegationState: React.FC<{
   isFPRegistered: boolean;
 }> = ({ displayState, isSlashed, isFPRegistered }) => {
   const renderStateTooltip = () => {
-    if (
-      !isFPRegistered &&
-      (!STAKING_DISABLED || displayState === DelegationStateEnum.ACTIVE)
-    ) {
-      return STAKING_DISABLED
-        ? "Phase-1 registration has ended."
-        : "Your Finality Provider is not registered on Babylon Genesis. You need to wait for their registration to become eligible to register your stake to Babylon Genesis";
+    if (!isFPRegistered && !STAKING_DISABLED) {
+      return "Your Finality Provider is not registered on Babylon Genesis. You need to wait for their registration to become eligible to register your stake to Babylon Genesis";
     }
 
     if (isSlashed) {
@@ -130,6 +125,10 @@ const DelegationState: React.FC<{
 
     if (displayState === DelegationStateEnum.OVERFLOW) {
       return "Stake was over the Phase-1 staking cap it was created in";
+    }
+
+    if (STAKING_DISABLED && displayState === DelegationStateEnum.ACTIVE) {
+      return "Phase-1 registration has ended.";
     }
 
     return getStateTooltip(displayState);

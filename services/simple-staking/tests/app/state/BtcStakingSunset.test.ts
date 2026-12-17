@@ -12,6 +12,7 @@ import {
   DelegationState,
   type Delegation as Phase1Stake,
 } from "@/ui/common/types/delegations";
+import { FinalityProviderState } from "@/ui/common/types/finalityProviders";
 import { GEO_BLOCK_MESSAGE } from "@/ui/common/types/services/healthCheck";
 
 jest.mock("@babylonlabs-io/btc-staking-ts", () => ({}));
@@ -219,12 +220,16 @@ const mockPhase1Data = {
   ],
 };
 
-function renderPhase1(state: string, intermediateState?: string) {
+function renderPhase1(
+  state: string,
+  intermediateState?: string,
+  overrides?: Partial<Phase1Stake>,
+) {
   const onUnbond = jest.fn();
   const onWithdraw = jest.fn();
   const row = createElement(Delegation, {
     currentTime: Date.now(),
-    delegation: { ...mockPhase1Data.delegations[0], state },
+    delegation: { ...mockPhase1Data.delegations[0], state, ...overrides },
     intermediateState,
     onRegistration: jest.fn(),
     onUnbond,
@@ -292,13 +297,74 @@ it.each([true, false])(
   (sunset) => {
     jest.replaceProperty(constants, "STAKING_DISABLED", sunset);
     const { onUnbond } = renderPhase1(DelegationState.ACTIVE);
-    const register = screen.getByRole<HTMLButtonElement>("button", {
-      name: "Register",
-    });
-    expect(register.disabled).toBe(sunset);
-    fireEvent.click(screen.getByRole("button", { name: "" }));
-    fireEvent.click(screen.getByText("Unbond"));
+    if (sunset) {
+      expect(screen.queryByRole("button", { name: "Register" })).toBeNull();
+      const buttons = screen.getAllByRole("button");
+      expect(buttons).toHaveLength(1);
+      fireEvent.click(screen.getByRole("button", { name: "Unbond" }));
+    } else {
+      const register = screen.getByRole<HTMLButtonElement>("button", {
+        name: "Register",
+      });
+      expect(register.disabled).toBe(false);
+      fireEvent.click(screen.getByRole("button", { name: "" }));
+      fireEvent.click(screen.getByText("Unbond"));
+    }
     expect(onUnbond).toHaveBeenCalledWith("stake");
+  },
+);
+
+it.each([
+  {
+    name: "active and ineligible",
+    state: DelegationState.ACTIVE,
+    isEligibleForTransition: false,
+  },
+  {
+    name: "active and transitioning",
+    state: DelegationState.ACTIVE,
+    intermediateState: DelegationState.INTERMEDIATE_TRANSITIONING,
+    isEligibleForTransition: true,
+  },
+])(
+  "shows direct Unbond without Register or popover after sunset when $name",
+  ({ state, intermediateState, isEligibleForTransition }) => {
+    const { onUnbond } = renderPhase1(state, intermediateState, {
+      isEligibleForTransition,
+    });
+    expect(screen.queryByRole("button", { name: "Register" })).toBeNull();
+    expect(screen.getAllByRole("button")).toHaveLength(1);
+    fireEvent.click(screen.getByRole("button", { name: "Unbond" }));
+    expect(onUnbond).toHaveBeenCalledWith("stake");
+  },
+);
+
+it.each([
+  { sunset: true, slashed: false },
+  { sunset: true, slashed: true },
+  { sunset: false, slashed: false },
+  { sunset: false, slashed: true },
+])(
+  "shows no actions for an unbonded stake with withdrawal in progress (sunset=$sunset, slashed=$slashed)",
+  ({ sunset, slashed }) => {
+    jest.replaceProperty(constants, "STAKING_DISABLED", sunset);
+    if (slashed) {
+      mockGetProvider.mockReturnValue({ state: FinalityProviderState.SLASHED });
+    }
+    renderPhase1(
+      DelegationState.UNBONDED,
+      DelegationState.INTERMEDIATE_WITHDRAWAL,
+      { isEligibleForTransition: false },
+    );
+    expect(screen.queryAllByRole("button")).toHaveLength(0);
+  },
+);
+
+it.each([DelegationState.PENDING, DelegationState.UNBONDING])(
+  "shows no actions for %s stake when ineligible after sunset",
+  (state) => {
+    renderPhase1(state, undefined, { isEligibleForTransition: false });
+    expect(screen.queryAllByRole("button")).toHaveLength(0);
   },
 );
 
@@ -312,14 +378,58 @@ it.each([true, false])(
   },
 );
 
-it("does not tell Phase-1 users to wait for a provider after the sunset", () => {
-  mockGetProvider.mockReturnValue(null);
-  renderPhase1(DelegationState.ACTIVE);
-  expect(screen.getByText("Phase-1 registration has ended.")).toBeTruthy();
-  expect(
-    screen
-      .getByText("Register")
-      .closest("[data-tooltip-html]")
-      ?.getAttribute("data-tooltip-html"),
-  ).toBe(title);
+describe("Phase-1 state tooltips", () => {
+  const unregisteredText =
+    "Your Finality Provider is not registered on Babylon Genesis. You need to wait for their registration to become eligible to register your stake to Babylon Genesis";
+
+  it.each([
+    {
+      registered: true,
+      sunset: true,
+      expected: "Phase-1 registration has ended.",
+    },
+    {
+      registered: false,
+      sunset: true,
+      expected: "Phase-1 registration has ended.",
+    },
+    {
+      registered: true,
+      sunset: false,
+      expected: "Your Finality Provider is registered on Babylon Genesis",
+    },
+    { registered: false, sunset: false, expected: unregisteredText },
+  ])(
+    "shows the ACTIVE tooltip with registered=$registered and sunset=$sunset",
+    ({ registered, sunset, expected }) => {
+      jest.replaceProperty(constants, "STAKING_DISABLED", sunset);
+      mockGetProvider.mockReturnValue(registered ? {} : null);
+      renderPhase1(DelegationState.ACTIVE);
+      expect(screen.getByText(expected)).toBeTruthy();
+      if (!registered && !sunset) {
+        expect(
+          screen
+            .getByText("Register")
+            .closest("[data-tooltip-html]")
+            ?.getAttribute("data-tooltip-html"),
+        ).toBe(
+          "Registration is not available as your finality provider has not yet registered to Babylon Genesis.",
+        );
+      }
+    },
+  );
+
+  it.each([true, false])(
+    "keeps the slashed tooltip above sunset ACTIVE tooltip (sunset=%s)",
+    (sunset) => {
+      jest.replaceProperty(constants, "STAKING_DISABLED", sunset);
+      mockGetProvider.mockReturnValue({ state: FinalityProviderState.SLASHED });
+      renderPhase1(DelegationState.ACTIVE);
+      const stateHint = screen.getByText("Slashed").parentElement;
+      expect(stateHint?.textContent).toContain(
+        "This finality provider has been slashed.",
+      );
+      expect(screen.queryByText("Phase-1 registration has ended.")).toBeNull();
+    },
+  );
 });
