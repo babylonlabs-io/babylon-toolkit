@@ -49,12 +49,13 @@ const withExitOnlySigning = (
 ): BtcProvider => ({
   getTransactionHex: (txid: string) => provider.getTransactionHex(txid),
   signPsbt: async (psbtHex: string, options?: SignPsbtOptions) => {
-    const actionName = options?.action.name;
+    const actionName = options?.action?.name;
     if (!actionName || !EXIT_ACTION_NAMES.includes(actionName)) {
+      const prefix =
+        reason ?? "Ledger can only sign unbonding and withdrawal transactions.";
       throw new ClientError(
         ERROR_CODES.WALLET_CONFIGURATION_ERROR,
-        reason ??
-          `Ledger can only sign unbonding and withdrawal transactions. Refused signing request: ${actionName ?? "no action name"}.`,
+        `${prefix} Refused signing request: ${actionName ?? "no action name"}.`,
       );
     }
     return provider.signPsbt(psbtHex, options);

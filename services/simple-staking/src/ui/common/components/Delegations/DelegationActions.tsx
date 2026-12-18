@@ -59,7 +59,7 @@ export const DelegationActions: React.FC<DelegationActionsProps> = ({
     : "";
 
   const getDelegationTooltip = () => {
-    if (!isFpRegistered && !STAKING_DISABLED) {
+    if (!isFpRegistered) {
       return "Registration is not available as your finality provider has not yet registered to Babylon Genesis.";
     }
 
@@ -101,10 +101,12 @@ export const DelegationActions: React.FC<DelegationActionsProps> = ({
     );
   }
 
-  // If FP is slashed, only show unbond button
+  // Show only the unbond button if FP is slashed, or if staking has ended for an active or eligible stake
   if (
-    isSlashed &&
-    intermediateState !== DelegationState.INTERMEDIATE_WITHDRAWAL
+    (isSlashed &&
+      intermediateState !== DelegationState.INTERMEDIATE_WITHDRAWAL) ||
+    (STAKING_DISABLED &&
+      (state === DelegationState.ACTIVE || isEligibleForRegistration))
   ) {
     return (
       <div className="flex justify-start">
